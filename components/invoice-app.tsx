@@ -668,7 +668,7 @@ info@catcoresolutions.com`};
  const send=async(e:React.FormEvent)=>{e.preventDefault();if(sending||!selected.length||!connected)return;setSending(true);setError("");try{
   const r=await fetch("/api/invoices/email",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({invoice_ids:selected,to,subject,body})});
   const j=await r.json();if(!r.ok||!j.sent)throw Error(j.error||"No send confirmation was received.");
-  let message=j.message||("Email accepted for delivery with "+j.count+" invoice"+(j.count===1?"":"s")+".");
+  let message=j.message||("Email accepted for delivery with "+j.count+" PDF attachment"+(j.count===1?"":"s")+".");
   if(saveTo&&client.id){try{const cr=await fetch("/api/clients",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({...client,email:to})});if(!cr.ok)message+=" Recipient could not be saved to the client profile.";}catch{message+=" Recipient could not be saved to the client profile."}}
   await onSent(message);
  }catch(e){setError(e instanceof Error?e.message:"Unable to send email.");}finally{setSending(false);}};
@@ -680,12 +680,12 @@ info@catcoresolutions.com`};
  {!client.email&&<small className="mail-hint">No email is saved for this client yet. Enter their correct billing email.</small>}
  <label className="mail-check"><input type="checkbox" checked={saveTo} onChange={e=>setSaveTo(e.target.checked)}/> Save this recipient to the client profile</label>
  <section className="mail-attachments"><div className="fin-head"><h3>PDF attachments ({selected.length})</h3>{group.length>1&&<button type="button" className="fin-secondary" onClick={()=>setAttachments(group.map(i=>String(i.id)))}>Select all {group.length} invoices for {period}</button>}</div>
- {group.map(i=><label className="mail-check attachment" key={i.id}><input type="checkbox" checked={selected.includes(String(i.id))} onChange={e=>setAttachments(e.target.checked?[...selected,String(i.id)]:selected.filter(x=>x!==String(i.id)))}/><span><strong>{i.invoice_number}</strong><small>{i.line_items.map(l=>l.description).join(", ")}</small></span><b>{money(i.total)}</b></label>)}
+ {group.map(i=><label className="mail-check attachment" key={i.id}><input type="checkbox" checked={selected.includes(String(i.id))} onChange={e=>setAttachments(e.target.checked?[...selected,String(i.id)]:selected.filter(x=>x!==String(i.id)))}/><span><strong>{i.invoice_number}.pdf</strong><small>{i.line_items.map(l=>l.description).join(", ")}</small></span><b>{money(i.total)}</b></label>)}
  <p>Only checked invoices for billing period {period} will be attached.</p></section>
  <label>Subject<input required maxLength={250} value={subject} onChange={e=>setSubject(e.target.value)}/></label>
  <label>Email body<textarea required rows={10} maxLength={12000} value={body} onChange={e=>setBody(e.target.value)}/></label>
  {error&&<div className="form-error" role="alert">{error}</div>}
- <footer><button type="button" onClick={close} disabled={sending}>Cancel</button><button className="primary" type="submit" disabled={sending||!connected||!selected.length||!to.trim()||!subject.trim()||!body.trim()}><Mail size={17}/>{sending?"Sending…":"Send email"}</button></footer>
+ <footer><button type="button" onClick={close} disabled={sending}>Cancel</button><button className="primary" type="submit" disabled={sending||!connected||!selected.length||!to.trim()||!subject.trim()||!body.trim()}><Mail size={17}/>{sending?"Sending…":"Send email with "+selected.length+" PDF"+(selected.length===1?"":"s")}</button></footer>
  </form></div>;
 }
 function Invoices({
@@ -858,7 +858,7 @@ function SettingsView({ health }: { health: any }) {
           {health.email && health.sender ? "Ready" : "Configuration required"}
         </em>
       </div>
-      <button className="fin-secondary" onClick={testMail} disabled={testing||!(health.email&&health.sender)}><Mail size={16}/>{testing?"Sending test…":"Send test email to info@catcoresolutions.com"}</button>
+      <button className="fin-secondary" onClick={testMail} disabled={testing||!(health.email&&health.sender)}><Mail size={16}/>{testing?"Sending test…":"Send test email with PDF to info@catcoresolutions.com"}</button>
       {testMessage&&<p role={testError?"alert":"status"} className={testError?"form-error":"fin-notice"}>{testMessage}</p>}
       <div>
         <MessageCircle />
