@@ -652,21 +652,30 @@ function ReceiptDialog({invoice,initialMode,close,onSaved}:{invoice:Invoice;init
 }
 function WhatsAppDialog({invoice,client,close,onIssued}:{invoice:Invoice;client:Client;close:()=>void;onIssued:()=>Promise<void>}){
  const [file,setFile]=useState<File|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(true),[shared,setShared]=useState(false),[busy,setBusy]=useState(false),[phone,setPhone]=useState(client.phone||invoice.client_snapshot.phone||"");
- const name=invoice.invoice_number.replace(/[\r\n/\\]/g,"_")+".pdf";
- useEffect(()=>{let alive=true;fetch("/api/invoices/"+invoice.id+"/pdf",{method:"POST"}).then(async r=>{if(!r.ok)throw Error("Unable to prepare the PDF.");const blob=await r.blob();if(!blob.size||!blob.type.includes("pdf"))throw Error("PDF file is missing or invalid.");if(alive)setFile(new File([blob],name,{type:"application/pdf"}));}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[invoice.id,name]);
- let number=phone.replace(/\D/g,"");if(number.startsWith("00"))number=number.slice(2);else if(number.startsWith("0"))number="92"+number.slice(1);
- const msg="Dear "+(client.contact_name||"Client")+", please find attached "+invoice.invoice_number+" from Catcore Solutions. Total: "+money(invoice.total)+".";
- const validPhone=!number||/^\d{7,15}$/.test(number),chat=number?"https://web.whatsapp.com/send?phone="+number+"&text="+encodeURIComponent(msg):"https://web.whatsapp.com/";
- const native=!!file&&typeof navigator!=="undefined"&&(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Macintosh/i.test(navigator.userAgent)&&navigator.maxTouchPoints>1))&&typeof navigator.share==="function"&&typeof navigator.canShare==="function"&&navigator.canShare({files:[file]});
- const download=()=>{if(!file)return;const url=URL.createObjectURL(file),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);};
- const downloadAndOpen=()=>{if(!file||!validPhone)return;window.open(chat,"_blank","noopener,noreferrer");download();setShared(true);};
- const share=async()=>{if(!file||busy||!validPhone)return;setError("");if(native){try{setBusy(true);await navigator.share({files:[file]});setShared(true);}catch(e){if(!(e instanceof DOMException&&e.name==="AbortError"))setError("Native sharing is unavailable. Use Download PDF + open WhatsApp.");}finally{setBusy(false);}}else{downloadAndOpen();}};
- return <div className="overlay"><section className="modal small receipt-modal" role="dialog" aria-modal="true" aria-label="WhatsApp PDF"><button className="close" aria-label="Close WhatsApp" onClick={close} disabled={busy}><X/></button><h2>Send invoice on WhatsApp</h2><p>{client.company_name} · {client.contact_name}</p><div className="whatsapp-file"><FileText size={24}/><div><strong>{name}</strong><small>{loading?"Preparing PDF…":file?Math.ceil(file.size/1024)+" KB · Ready to share":"PDF unavailable"}</small></div></div><label>Recipient WhatsApp number (optional)<input type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="e.g. +92 ..."/></label>
- <p className="fin-muted">{native?"This shares the actual PDF file (not a link). Choose WhatsApp and the recipient in the share menu, then tap Send. For WhatsApp Web use Download PDF + open WhatsApp.":"Download the ready PDF and open the chat together. Attach the downloaded PDF using the paperclip, then click Send."}</p>
+ const name=invoice.invoice_number.replace(/[\r\n/\\]/g,"_")+".pdf",pdfHref="/api/invoices/"+invoice.id+"/pdf";
+ useEffect(()=>{let alive=true;fetch(pdfHref,{method:"POST"}).then(async r=>{if(!r.ok)throw Error("Unable to prepare PDF. Try Download PDF below.");const blob=await r.blob();if(!blob.size||!blob.type.includes("pdf"))throw Error("PDF file is missing or invalid.");if(alive)setFile(new File([blob],name,{type:"application/pdf"}));}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[pdfHref,name]);
+ let number=phone.replace(/\D/g,"");if(number.startsWith("00"))number=number.slice(2);else if(number.startsWith("0"))number="92"+number.slice(1);else if(/^3\d{9}$/.test(number))number="92"+number;
+ const validPhone=!number||/^\d{7,15}$/.test(number);
+ const mobile=typeof navigator!=="undefined"&&(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Macintosh/i.test(navigator.userAgent)&&navigator.maxTouchPoints>1));
+ const message="Dear "+(client.contact_name||"Client")+", please find attached "+invoice.invoice_number+" from Catcore Solutions. Total: "+money(invoice.total)+".";
+ const chat=number?(mobile?"https://wa.me/"+number+"?text="+encodeURIComponent(message):"https://web.whatsapp.com/send?phone="+number+"&text="+encodeURIComponent(message)):"https://web.whatsapp.com/";
+ const native=!!file&&typeof navigator!=="undefined"&&typeof navigator.share==="function"&&typeof navigator.canShare==="function"&&navigator.canShare({files:[file]});
+ const download=()=>{const a=document.createElement("a");a.href=pdfHref;a.download=name;a.style.display="none";document.body.appendChild(a);a.click();a.remove();setShared(true);};
+ const share=async()=>{if(!file||busy||!native)return;setError("");try{setBusy(true);await navigator.share({files:[file]});setShared(true);}catch(e){if(!(e instanceof DOMException&&e.name==="AbortError"))setError("File sharing is unavailable. Use Download PDF and Open WhatsApp below.");}finally{setBusy(false);}};
+ return <div className="overlay"><section className="modal small receipt-modal" role="dialog" aria-modal="true" aria-label="WhatsApp PDF"><button className="close" aria-label="Close WhatsApp" onClick={close} disabled={busy}><X/></button><h2>Send invoice on WhatsApp</h2><p>{client.company_name} · {client.contact_name}</p>
+ <div className="whatsapp-file"><FileText size={24}/><div><strong>{name}</strong><small>{loading?"Preparing PDF…":file?Math.ceil(file.size/1024)+" KB · PDF ready":"Use Download PDF to retry"}</small></div></div>
+ <label>Recipient WhatsApp number (optional)<input type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="e.g. +92 300 1234567"/></label>
+ {!number&&<p className="fin-muted">No number saved. Open WhatsApp and select the client yourself.</p>}{!validPhone&&<div className="form-error">Enter a valid number with country code, or clear it to choose a chat.</div>}
  {error&&<div role="alert" className="form-error">{error}</div>}
- <button className="primary whatsapp-primary" disabled={!file||busy||!validPhone} onClick={share}><MessageCircle size={18}/>{loading?"Preparing PDF…":native?"Share actual PDF file":"Download PDF + open WhatsApp"}</button>
- {file&&<div className="fin-actions">{native&&<button className="fin-secondary" disabled={!validPhone} onClick={downloadAndOpen}>Download PDF + open WhatsApp</button>}<button className="fin-secondary" onClick={download}>Download PDF only</button>{validPhone&&<a className="fin-secondary" href={chat} target="_blank" rel="noopener noreferrer">Open WhatsApp chat</a>}</div>}
- {shared&&<div className="fin-notice">PDF prepared. Confirm the correct recipient and press Send in WhatsApp.</div>}
+ {mobile&&native?<button className="primary whatsapp-primary" disabled={busy} onClick={share}><MessageCircle size={18}/>Share PDF file to WhatsApp</button>:validPhone&&<a className="primary whatsapp-primary wa-direct" href={chat} target="_blank" rel="noopener noreferrer" onClick={download}><MessageCircle size={18}/>Download PDF + open WhatsApp</a>}
+ <div className="wa-steps">
+ <div><b>1. Download the PDF</b><a className="fin-secondary wa-direct" href={pdfHref} download={name} onClick={()=>setShared(true)}><Download size={16}/>Download PDF</a></div>
+ <div><b>2. Open WhatsApp and attach it</b>{validPhone?<a className="fin-secondary wa-direct" href={chat} target="_blank" rel="noopener noreferrer"><MessageCircle size={16}/>Open WhatsApp chat</a>:<span>Correct the number first.</span>}</div>
+ </div>
+ {validPhone&&<a className="wa-same-tab" href={chat}>WhatsApp not opening? Open in this tab instead</a>}
+ {native&&!mobile&&<button className="fin-secondary" onClick={share} disabled={busy}>Share PDF using device share menu</button>}
+ <p className="fin-muted">On WhatsApp Web, click the paperclip / + and select the downloaded PDF (Document), then Send. The browser cannot attach it automatically. On supported phones, use Share PDF file.</p>
+ {shared&&<div className="fin-notice">PDF requested. Check your downloads, attach the document, then press Send in WhatsApp.</div>}
  <footer><button onClick={close} disabled={busy}>Close</button>{invoice.status==="Draft"&&shared&&<button className="primary" disabled={busy} onClick={async()=>{if(!confirm("Confirm that you actually sent this invoice on WhatsApp."))return;setBusy(true);try{await onIssued();}finally{setBusy(false);}}}>Mark issued after sending</button>}</footer>
  </section></div>;
 }

@@ -41,3 +41,7 @@ export async function POST(
     );
   }
 }
+
+
+// Native download links avoid blocked JavaScript popups and blob downloads.
+export const GET = POST;
