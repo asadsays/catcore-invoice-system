@@ -27,6 +27,9 @@ import {
   ChevronRight,
   Database,
   Send,
+  ArrowDownLeft,
+  Download,
+  MoreHorizontal,
 } from "lucide-react";
 
 type Client = {
@@ -68,6 +71,7 @@ type Invoice = {
   discount: number | string;
   delivery: number | string;
   total: number | string;
+  paid_amount?: number | string;
   notes: string;
   created_at: string;
 };
@@ -118,7 +122,10 @@ const money = (v: unknown) =>
 const totalOf = (d: Draft) => calculateInvoice(d);
 
 export default function InvoiceApp() {
-  const [view, setView] = useState("Overview"),
+  const [view, setView] = useState("Finance"),
+    [financeStart,setFinanceStart]=useState("Summary"),
+    [paymentInvoice,setPaymentInvoice]=useState(""),
+    [financeKey,setFinanceKey]=useState(0),
     [data, setData] = useState<Data | null>(null),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
@@ -136,8 +143,8 @@ export default function InvoiceApp() {
       email: false,
       sender: false,
     });
-  const load = async () => {
-    setLoading(true);
+  const load = async (silent=false) => {
+    if(!silent)setLoading(true);
     setError("");
     try {
       const r = await fetch("/api/dashboard", { cache: "no-store" });
@@ -343,8 +350,10 @@ export default function InvoiceApp() {
       setBusy(false);
     }
   };
+  const openFinance=(section="Summary",invoiceId="")=>{setFinanceStart(section);setPaymentInvoice(invoiceId);setFinanceKey(k=>k+1);setView("Finance");};
+  const recordPayment=(inv:Invoice)=>{openFinance("Receipts",String(inv.id));};
   const status = async (inv: Invoice, value: string) => {
-    if(value==="Paid"||value==="Partially Paid"){setNotice("Record payment in Finance → Receipts.");setView("Finance");return;}
+    if(value==="Paid"||value==="Partially Paid"){recordPayment(inv);return;}
     const response=await fetch(`/api/invoices/${inv.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -354,12 +363,12 @@ export default function InvoiceApp() {
     await load();
   };
   const nav = [
-    ["Overview", LayoutDashboard],
-    ["Invoices", FileText],
-    ["Finance", Wallet],
-    ["Clients", Users],
-    ["Services", Layers3],
-    ["Settings", Settings],
+    ["Finance", "Home", LayoutDashboard],
+    ["Invoices", "Invoices", FileText],
+    ["Clients", "Clients", Users],
+    ["Overview", "Invoice shortcuts", Wallet],
+    ["Services", "Services", Layers3],
+    ["Settings", "Settings", Settings],
   ] as const;
   return (
     <div className="app">
@@ -368,14 +377,14 @@ export default function InvoiceApp() {
           CATCORE<small>ACCOUNTS</small>
         </div>
         <nav>
-          {nav.map(([n, I]) => (
+          {nav.map(([n, label, I]) => (
             <button
               key={n}
               className={view === n ? "active" : ""}
-              onClick={() => setView(n)}
+              onClick={() => n==="Finance"?openFinance():setView(n)}
             >
               <I />
-              {n}
+              {label}
             </button>
           ))}
         </nav>
@@ -389,11 +398,9 @@ export default function InvoiceApp() {
       <main>
         <header>
           <div>
-            <h1>{view}</h1>
+            <h1>{view==="Finance"?"Catcore Finance":view==="Overview"?"Invoice shortcuts":view}</h1>
             <p>
-              {view === "Overview"
-                ? "Your Catcore billing workspace."
-                : "Manage " + view.toLowerCase() + " and billing records."}
+              {view === "Finance" ? "Your daily money-in and money-out dashboard." : view === "Overview" ? "Quick ways to create invoices." : "Manage " + view.toLowerCase() + " and billing records."}
             </p>
           </div>
           <button className="primary" onClick={() => openInvoice()}>
@@ -419,7 +426,7 @@ export default function InvoiceApp() {
             <Database />
             <b>Database connection needs attention</b>
             <span>{error}</span>
-            <button onClick={load}>Try again</button>
+            <button onClick={()=>void load()}>Try again</button>
           </div>
         ) : data ? (
           <>
@@ -433,7 +440,7 @@ export default function InvoiceApp() {
                 setView={setView}
               />
             ) : null}
-            {view === "Finance" ? <FinanceWorkspace refreshParent={() => { void load(); }} /> : null}
+            {view === "Finance" ? <FinanceWorkspace key={financeKey} initialTab={financeStart} initialInvoiceId={paymentInvoice} refreshParent={() => { void load(true); }} openInvoice={()=>openInvoice()} viewInvoices={()=>setView("Invoices")} /> : null}
             {view === "Invoices" ? (
               <Invoices
                 invoices={data.invoices}
@@ -444,6 +451,7 @@ export default function InvoiceApp() {
                 whatsapp={whatsapp}
                 email={email}
                 status={status}
+                recordPayment={recordPayment}
               />
             ) : null}
             {view === "Clients" ? (
@@ -627,6 +635,7 @@ function Invoices({
   whatsapp,
   email,
   status,
+  recordPayment,
 }: any) {
   const [query,setQuery]=useState(""),[filter,setFilter]=useState("All");
   const filtered=invoices.filter((i:Invoice)=>(filter==="All"||i.status===filter)&&[i.invoice_number,i.client_snapshot.company_name,...i.line_items.map(x=>x.description)].join(" ").toLowerCase().includes(query.toLowerCase()));
@@ -635,10 +644,10 @@ function Invoices({
       <div className="toolbar">
         <h2>All invoices</h2><span>{filtered.length} / {invoices.length} records</span>
       </div>
-      <div className="fin-filter"><input aria-label="Search invoices" placeholder="Search invoice, client or service" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="Invoice status filter" value={filter} onChange={e=>setFilter(e.target.value)}>{["All","Draft","Sent","Paid","Partially Paid","Overdue","Imported","Review","Cancelled"].map(s=><option key={s}>{s}</option>)}</select></div>
+      <div className="fin-filter"><input aria-label="Search invoices" placeholder="Search invoice, client or service" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="Invoice status filter" value={filter} onChange={e=>setFilter(e.target.value)}>{["All","Draft","Sent","Paid","Partially Paid","Overdue","Imported","Review","Cancelled"].map(s=><option key={s} value={s}>{s==="Imported"?"Payment unconfirmed":s}</option>)}</select></div>
       <InvoiceTable
         invoices={filtered}
-        actions={{ duplicate, pdf, webView, copyLink, whatsapp, email, status }}
+        actions={{ duplicate, pdf, webView, copyLink, whatsapp, email, status, recordPayment }}
       />
     </section>
   );
@@ -670,80 +679,21 @@ function InvoiceTable({
             </span>
             <span>{String(inv.issue_date).slice(0, 10)}</span>
             <strong>{money(inv.total)}</strong>
-            {actions ? (
-              <select
-                value={inv.status}
-                onChange={(e) => actions.status(inv, e.target.value)}
-              >
-                <option>Draft</option>
-                <option>Sent</option>
-                <option>Paid</option>
-                <option>Partially Paid</option>
-                <option>Imported</option>
-                <option>Review</option>
-                <option>Overdue</option>
-                <option>Cancelled</option>
-              </select>
-            ) : (
-              <em className={inv.status.toLowerCase()}>{inv.status}</em>
-            )}
+            <em className={inv.status.toLowerCase()}>{inv.status==="Imported"?"Payment unconfirmed":inv.status}</em>
             {actions ? (
               <div className="row-actions">
-                <button
-                  className="action-main"
-                  title="Open web view"
-                  onClick={() => actions.webView(inv)}
-                >
-                  <ExternalLink />
-                  <span>Web View</span>
-                </button>
-                <button
-                  className="action-main"
-                  title="Copy client web link"
-                  onClick={() => actions.copyLink(inv)}
-                >
-                  <Link2 />
-                  <span>Copy Link</span>
-                </button>
-                <button
-                  title="Revoke online link"
-                  onClick={async () => {
-                    if (!confirm("Disable this invoice link and its QR code?"))
-                      return;
-                    const r = await fetch(`/api/invoices/${inv.id}/share`, {
-                      method: "DELETE",
-                    });
-                    alert(
-                      r.ok ? "Online link revoked." : "Unable to revoke link.",
-                    );
-                  }}
-                >
-                  <X />
-                  <span className="sr-only">Revoke Link</span>
-                </button>
-                <button
-                  title="Duplicate"
-                  onClick={() => actions.duplicate(inv)}
-                >
-                  <Copy />
-                  <span className="sr-only">Duplicate</span>
-                </button>
-                <button
-                  className="action-main"
-                  title="Download invoice PDF"
-                  onClick={() => actions.pdf(inv)}
-                >
-                  <QrCode />
-                  <span>Download PDF</span>
-                </button>
-                <button title="WhatsApp" onClick={() => actions.whatsapp(inv)}>
-                  <MessageCircle />
-                  <span className="sr-only">WhatsApp</span>
-                </button>
-                <button title="Email" onClick={() => actions.email(inv)}>
-                  <Mail />
-                  <span className="sr-only">Email</span>
-                </button>
+                {["Imported","Sent","Overdue","Partially Paid"].includes(inv.status)&&Number(inv.total)>Number(inv.paid_amount||0)&&<button className="action-payment" title="Record client payment" onClick={()=>actions.recordPayment(inv)}><ArrowDownLeft/><span>Record payment</span></button>}
+                {inv.status==="Draft"&&<button className="action-payment" title="Mark as sent only after issuing" onClick={()=>{if(confirm("Mark this invoice as issued? No email will be sent."))actions.status(inv,"Sent");}}><CircleCheck/><span>Mark sent</span></button>}
+                <button className="action-main" title="Download invoice PDF" onClick={()=>actions.pdf(inv)}><Download/><span>PDF</span></button>
+                <details className="invoice-more"><summary aria-label="More invoice actions"><MoreHorizontal size={18}/><span>More</span></summary><div className="invoice-more-list">
+                  <button title="Open web view" onClick={()=>actions.webView(inv)}><ExternalLink/><span>Web view</span></button>
+                  <button title="Send invoice by email" onClick={()=>actions.email(inv)}><Mail/><span>Email</span></button>
+                  <button title="Open WhatsApp" onClick={()=>actions.whatsapp(inv)}><MessageCircle/><span>WhatsApp</span></button>
+                  <button title="Copy client web link" onClick={()=>actions.copyLink(inv)}><Link2/><span>Copy link</span></button>
+                  <button title="Duplicate" onClick={()=>actions.duplicate(inv)}><Copy/><span>Duplicate</span></button>
+                  <button title="Revoke online link" onClick={async()=>{if(!confirm("Disable this invoice link and its QR code?"))return;const r=await fetch(`/api/invoices/${inv.id}/share`,{method:"DELETE"});alert(r.ok?"Online link revoked.":"Unable to revoke link.");}}><X/><span>Revoke link</span></button>
+                  <label>Change status<select aria-label={"Change status for "+inv.invoice_number} value={inv.status} onChange={e=>actions.status(inv,e.target.value)}>{["Draft","Sent","Paid","Partially Paid","Imported","Review","Overdue","Cancelled"].map(s=><option key={s} value={s}>{s==="Imported"?"Payment unconfirmed":s}</option>)}</select></label>
+                </div></details>
               </div>
             ) : null}
           </div>
