@@ -3,7 +3,7 @@ import { sessionInfo,setSession } from "@/lib/auth";
 const headers={"Referrer-Policy":"no-referrer","X-Robots-Tag":"noindex, nofollow","Cache-Control":"private, no-store"};
 export async function proxy(request:NextRequest){
  const {pathname}=request.nextUrl;
- if(pathname==="/login"||/^\/invoice\/[a-f0-9]{64}$/.test(pathname)||pathname.startsWith("/api/auth/")||pathname==="/api/health"||pathname==="/api/finance/cron")return NextResponse.next({headers});
+ if(pathname==="/login"||/^\/invoice\/[a-f0-9]{64}$/.test(pathname)||/^\/i\/[A-Za-z0-9_-]{22}$/.test(pathname)||pathname.startsWith("/api/auth/")||pathname==="/api/health"||pathname==="/api/finance/cron")return NextResponse.next({headers});
  const session=await sessionInfo(request);
  if(session.valid){
   const response=NextResponse.next({headers});

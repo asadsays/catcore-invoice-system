@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { invoiceLink } from "@/lib/invoice-link";
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth";
 import { getSql } from "@/lib/db";
@@ -17,10 +17,7 @@ export async function POST(
   const rows = await sql`SELECT id FROM invoices WHERE id=${id}`;
   if (!rows.length)
     return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
-  const token = randomBytes(32).toString("hex");
-  const links =
-    await sql`INSERT INTO invoice_public_links(invoice_id,token) VALUES(${id},${token}) ON CONFLICT(invoice_id) DO UPDATE SET invoice_id=EXCLUDED.invoice_id RETURNING token`;
-  return NextResponse.json({ path: "/invoice/" + links[0].token });
+  return NextResponse.json({path:new URL(await invoiceLink(id)).pathname});
 }
 export async function DELETE(
   req: Request,
@@ -35,3 +32,4 @@ export async function DELETE(
   await getSql()`DELETE FROM invoice_public_links WHERE invoice_id=${id}`;
   return NextResponse.json({ revoked: true });
 }
+
