@@ -27,10 +27,11 @@ async function sendMonthEndReminder(period:string){
 export async function GET(req:Request){
  if(!process.env.CRON_SECRET||req.headers.get("authorization")!=="Bearer "+process.env.CRON_SECRET)return NextResponse.json({error:"Unauthorized"},{status:401});
  const today=pkDate(),period=today.slice(0,7);
- try{
-  const rows=await generateRecurring(period,true);
-  let reminder="not due";
-  if(today===monthEnd(period))reminder=await sendMonthEndReminder(period);
-  return NextResponse.json({created:rows.length,reminder});
- }catch(e){console.error("[finance cron]",e);return NextResponse.json({error:"Scheduled billing task failed."},{status:500});}
+ let created=0,reminder="not due",failed=false;
+ // A draft-generation error must not suppress the owner's billing reminder.
+ try{created=(await generateRecurring(period,true)).length;}catch(e){console.error("[finance cron drafts]",e);failed=true;}
+ if(today===monthEnd(period)){
+  try{reminder=await sendMonthEndReminder(period);}catch(e){console.error("[finance cron reminder]",e);reminder="failed";failed=true;}
+ }
+ return NextResponse.json({created,reminder,...(failed?{error:"One scheduled billing task failed."}:{})},{status:failed?500:200});
 }
