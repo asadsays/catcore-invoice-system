@@ -40,6 +40,7 @@ async function main() {
   mkdirSync("tmp/pdfs", { recursive: true });
   for (const [name, inv] of [
     ["a5", invoice],
+    ["database-date", {...invoice, issue_date:new Date("2026-12-31T00:00:00Z"), due_date:new Date("2027-01-07T00:00:00Z")}],
     [
       "long",
       {

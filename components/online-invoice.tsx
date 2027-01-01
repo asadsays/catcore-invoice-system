@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useState } from "react";
 import type { Bank } from "@/lib/payments";
 import {CATCORE_NTN,clientNtn} from "@/lib/client-contacts";
+import {invoiceDateLabel} from "@/lib/invoice-sharing";
 const money = (x: any) =>
   "Rs " + Number(x || 0).toLocaleString("en-PK", { maximumFractionDigits: 2 });
 export default function OnlineInvoice({
@@ -38,8 +39,8 @@ export default function OnlineInvoice({
           <div>
             <h1>Invoice</h1>
             <p>{invoice.invoice_number}</p>
-            <p>Issued {String(invoice.issue_date).slice(0, 10)}</p>
-            <p>Due {String(invoice.due_date||'-').slice(0,10)}</p>
+            <p>Issued {invoiceDateLabel(invoice.issue_date)}</p>
+            <p>Due {invoiceDateLabel(invoice.due_date)}</p>
           </div>
           <Image
             src={logo}

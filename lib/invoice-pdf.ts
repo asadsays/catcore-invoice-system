@@ -4,8 +4,8 @@ import QRCode from "qrcode";
 import {logo} from "./brand";
 import type {Bank} from "./payments";
 import {CATCORE_NTN,clientNtn} from "./client-contacts";
+import {invoiceDateLabel as date} from "./invoice-sharing";
 const money=(n:unknown)=>"Rs"+Number(n||0).toLocaleString("en-PK",{maximumFractionDigits:2});
-const date=(v:unknown)=>{const s=String(v||"").slice(0,10);if(!s||s==="-")return "—";const [y,m,d]=s.split("-");return Number(d)+"/"+["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][Number(m)-1]+"/"+y;};
 export async function invoicePdf(inv:any,banks:Bank[],url?:string){
  const doc=new jsPDF({format:"a4",unit:"mm",compress:true,putOnlyUsedFonts:true});const left=31,right=179,width=148;
  doc.addFileToVFS("Catcore-Regular.ttf",regularFont);doc.addFont("Catcore-Regular.ttf","Catcore","normal");doc.addFileToVFS("Catcore-Bold.ttf",boldFont);doc.addFont("Catcore-Bold.ttf","Catcore","bold");

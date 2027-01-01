@@ -17,7 +17,8 @@ export async function POST(
   const rows = await sql`SELECT id FROM invoices WHERE id=${id}`;
   if (!rows.length)
     return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
-  return NextResponse.json({path:new URL(await invoiceLink(id)).pathname});
+  const url=await invoiceLink(id);
+  return NextResponse.json({path:new URL(url).pathname,url},{headers:{"Cache-Control":"private, no-store"}});
 }
 export async function DELETE(
   req: Request,

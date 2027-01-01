@@ -4,6 +4,7 @@ import OnlineInvoice from "@/components/online-invoice";
 import PaymentSettings from "@/components/payment-settings";
 import FinanceWorkspace from "@/components/finance-workspace";
 import { calculateInvoice } from "@/lib/calculations";
+import {whatsappInvoiceMessage,whatsappChatUrl} from "@/lib/invoice-sharing";
 import {isActiveInvoice,isOpeningInvoice,emailSent} from "@/lib/report-scope";
 import {CATCORE_NTN,clientNtn,contactEmails,contactPhones,emailRecipients,emailValid,normalizeWhatsApp,phoneValid} from "@/lib/client-contacts";
 import {
@@ -49,6 +50,7 @@ type Client = {
   address: string;
   ntn: string;
   default_tax: number | string;
+  archived_at?: string | null;
 };
 type Service = {
   id: string;
@@ -190,6 +192,7 @@ export default function InvoiceApp() {
   }, [draft]);
   const calc = result.calc;
   const openInvoice = (client?: Client, service?: Service) => {
+    if(client?.archived_at){setNotice("Restore this client before creating a new invoice.");return;}
     const d = emptyDraft();
     if (client) d.client = client;
     if (service)
@@ -206,8 +209,10 @@ export default function InvoiceApp() {
     setDialog("invoice");
   };
   const duplicate = (inv: Invoice) => {
+    const current=data?.clients.find(c=>String(c.id)===String(inv.client_id));
+    if(current?.archived_at){setNotice("Restore this client before creating a new invoice.");return;}
     setDraft({
-      client: inv.client_snapshot,
+      client: current||inv.client_snapshot,
       issue_date: today(),
       due_date: plusDays(7),
       line_items: inv.line_items.map((x) => ({
@@ -228,7 +233,7 @@ export default function InvoiceApp() {
     if (!data) return;
     const q = command.toLowerCase();
     const client =
-      data.clients.find((x) => q.includes(x.company_name.toLowerCase())) ||
+      data.clients.find((x) => !x.archived_at&&q.includes(x.company_name.toLowerCase())) ||
       null;
     const service =
       data.services.find((x) => q.includes(x.name.toLowerCase())) ||
@@ -292,7 +297,7 @@ export default function InvoiceApp() {
     const result = await response.json();
     if (!response.ok)
       throw new Error(result.error || "Unable to create web link");
-    return window.location.origin + result.path;
+    return result.url || window.location.origin + result.path;
   };
   const webView = async (inv: Invoice) => {
     const opened = window.open("about:blank", "_blank");
@@ -458,6 +463,7 @@ export default function InvoiceApp() {
                 add={() => {setEditingClient(null);setDialog("client");}}
                 edit={(c:Client)=>{setEditingClient(c);setDialog("client");}}
                 openInvoice={openInvoice}
+                onChanged={async(message:string)=>{setNotice(message);await load(true);}}
               />
             ) : null}
             {view === "Services" ? (
@@ -485,7 +491,7 @@ export default function InvoiceApp() {
         <InvoiceEditor
           draft={draft}
           setDraft={setDraft}
-          clients={data?.clients || []}
+          clients={data?.clients.filter(c=>!c.archived_at) || []}
           services={data?.services || []}
           calc={calc}
           close={() => setDialog(null)}
@@ -587,7 +593,7 @@ function Overview({
         <button onClick={() => setView("Clients")}>Manage clients →</button>
       </div>
       <section className="quick">
-        {data.clients.slice(0, 3).map((c: Client, i: number) => (
+        {data.clients.filter((c:Client)=>!c.archived_at).slice(0, 3).map((c: Client, i: number) => (
           <article key={c.id}>
             <i>0{i + 1}</i>
             <h3>{c.company_name}</h3>
@@ -657,28 +663,32 @@ function WhatsAppDialog({invoice,client,close,onIssued}:{invoice:Invoice;client:
  const savedPhones=contactPhones(client);
  const [file,setFile]=useState<File|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(true),[shared,setShared]=useState(false),[busy,setBusy]=useState(false),[phone,setPhone]=useState(savedPhones[0]||"");
  const name=invoice.invoice_number.replace(/[\r\n/\\]/g,"_")+".pdf",pdfHref="/api/invoices/"+invoice.id+"/pdf";
+ const [link,setLink]=useState(""),[linkError,setLinkError]=useState(""),[linkAttempt,setLinkAttempt]=useState(0),[copied,setCopied]=useState(false);
+ useEffect(()=>{let alive=true;setLink("");setLinkError("");fetch("/api/invoices/"+invoice.id+"/share",{method:"POST"}).then(async r=>{const j=await r.json();if(!r.ok||!j.url&&!j.path)throw Error(j.error||"Could not prepare the online invoice link.");const url=j.url||new URL(j.path,window.location.origin).href;if(alive)setLink(url);}).catch(e=>{if(alive)setLinkError(e instanceof Error?e.message:"Could not create invoice link.");});return()=>{alive=false;};},[invoice.id,linkAttempt]);
  useEffect(()=>{let alive=true;fetch(pdfHref,{method:"POST"}).then(async r=>{if(!r.ok)throw Error("Unable to prepare PDF. Try Download PDF below.");const blob=await r.blob();if(!blob.size||!blob.type.includes("pdf"))throw Error("PDF file is missing or invalid.");if(alive)setFile(new File([blob],name,{type:"application/pdf"}));}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[pdfHref,name]);
  const number=normalizeWhatsApp(phone),validPhone=!phone.trim()||phoneValid(phone);
  const mobile=typeof navigator!=="undefined"&&(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Macintosh/i.test(navigator.userAgent)&&navigator.maxTouchPoints>1));
- const message="Dear "+(client.contact_name||"Client")+", please find attached "+invoice.invoice_number+" from Catcore Solutions. Total: "+money(invoice.total)+".";
- const chat=number?(mobile?"https://wa.me/"+number+"?text="+encodeURIComponent(message):"https://web.whatsapp.com/send?phone="+number+"&text="+encodeURIComponent(message)):"https://web.whatsapp.com/";
+ const message=link?whatsappInvoiceMessage(client.contact_name,invoice.invoice_number,money(invoice.total),link):"";
+ const chat=message&&validPhone?whatsappChatUrl(number,mobile,message):"";
+ const copyMessage=async()=>{if(!message)return;try{await navigator.clipboard.writeText(message);setCopied(true);}catch{setError("Could not copy automatically. Select and copy the message preview.");}};
  const native=!!file&&typeof navigator!=="undefined"&&typeof navigator.share==="function"&&typeof navigator.canShare==="function"&&navigator.canShare({files:[file]});
  const download=()=>{const a=document.createElement("a");a.href=pdfHref;a.download=name;a.style.display="none";document.body.appendChild(a);a.click();a.remove();setShared(true);};
- const share=async()=>{if(!file||busy||!native)return;setError("");try{setBusy(true);await navigator.share({files:[file]});setShared(true);}catch(e){if(!(e instanceof DOMException&&e.name==="AbortError"))setError("File sharing is unavailable. Use Download PDF and Open WhatsApp below.");}finally{setBusy(false);}};
+ const share=async()=>{if(!file||busy||!native||!message)return;setError("");try{setBusy(true);await navigator.share({files:[file],text:message});setShared(true);}catch(e){if(!(e instanceof DOMException&&e.name==="AbortError"))setError("File sharing is unavailable. Use Download PDF and Open WhatsApp below.");}finally{setBusy(false);}};
  return <div className="overlay"><section className="modal small receipt-modal" role="dialog" aria-modal="true" aria-label="WhatsApp PDF"><button className="close" aria-label="Close WhatsApp" onClick={close} disabled={busy}><X/></button><h2>Send invoice on WhatsApp</h2><p>{client.company_name} · {client.contact_name}</p>
  <div className="whatsapp-file"><FileText size={24}/><div><strong>{name}</strong><small>{loading?"Preparing PDF…":file?Math.ceil(file.size/1024)+" KB · PDF ready":"Use Download PDF to retry"}</small></div></div>
  {savedPhones.length>1&&<label>Choose saved WhatsApp number<select value={savedPhones.includes(phone)?phone:""} onChange={e=>setPhone(e.target.value)}>{savedPhones.map((p,i)=><option key={p} value={p}>{p}{i===0?" (Primary)":""}</option>)}<option value="">Enter another number / choose chat</option></select></label>}
  <label>Recipient WhatsApp number (optional)<input type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="e.g. +92 300 1234567"/></label>
- {!number&&<p className="fin-muted">No number saved. Open WhatsApp and select the client yourself.</p>}{!validPhone&&<div className="form-error">Enter a valid number with country code, or clear it to choose a chat.</div>}
+ {!number&&<p className="fin-muted">No number saved. Open WhatsApp and choose the recipient yourself.</p>}{!validPhone&&<div className="form-error">Enter a valid number with country code, or clear it to choose a chat.</div>}
  {error&&<div role="alert" className="form-error">{error}</div>}
- {mobile&&native?<button className="primary whatsapp-primary" disabled={busy} onClick={share}><MessageCircle size={18}/>Share PDF file to WhatsApp</button>:validPhone&&<a className="primary whatsapp-primary wa-direct" href={chat} target="_blank" rel="noopener noreferrer" onClick={download}><MessageCircle size={18}/>Download PDF + open WhatsApp</a>}
+ {linkError?<div role="alert" className="form-error">{linkError} <button type="button" onClick={()=>setLinkAttempt(n=>n+1)}>Retry link</button></div>:!link?<p className="fin-muted">Preparing secure invoice link…</p>:<label>WhatsApp message<textarea readOnly rows={7} value={message}/><button type="button" className="fin-secondary" onClick={copyMessage}><Copy size={16}/>{copied?"Copied":"Copy message with link"}</button></label>}
+ {mobile&&native?<button className="primary whatsapp-primary" disabled={busy||!message} onClick={share}><MessageCircle size={18}/>Share PDF + invoice link</button>:chat&&<a className="primary whatsapp-primary wa-direct" href={chat} target="_blank" rel="noopener noreferrer" onClick={download}><MessageCircle size={18}/>Download PDF + open WhatsApp</a>}
  <div className="wa-steps">
  <div><b>1. Download the PDF</b><a className="fin-secondary wa-direct" href={pdfHref} download={name} onClick={()=>setShared(true)}><Download size={16}/>Download PDF</a></div>
- <div><b>2. Open WhatsApp and attach it</b>{validPhone?<a className="fin-secondary wa-direct" href={chat} target="_blank" rel="noopener noreferrer"><MessageCircle size={16}/>Open WhatsApp chat</a>:<span>Correct the number first.</span>}</div>
+ <div><b>2. Open WhatsApp and attach it</b>{chat?<a className="fin-secondary wa-direct" href={chat} target="_blank" rel="noopener noreferrer"><MessageCircle size={16}/>Open WhatsApp chat</a>:<span>{validPhone?"Wait for the invoice link.":"Correct the number first."}</span>}</div>
  </div>
- {validPhone&&<a className="wa-same-tab" href={chat}>WhatsApp not opening? Open in this tab instead</a>}
- {native&&!mobile&&<button className="fin-secondary" onClick={share} disabled={busy}>Share PDF using device share menu</button>}
- <p className="fin-muted">On WhatsApp Web, click the paperclip / + and select the downloaded PDF (Document), then Send. The browser cannot attach it automatically. On supported phones, use Share PDF file.</p>
+ {chat&&<a className="wa-same-tab" href={chat}>WhatsApp not opening? Open in this tab instead</a>}
+ {native&&!mobile&&<button className="fin-secondary" onClick={share} disabled={busy||!message}>Share PDF using device share menu</button>}
+ <p className="fin-muted">On WhatsApp Web, click the paperclip / + and select the downloaded PDF (Document), then Send. The browser cannot attach it automatically. On supported phones, share the PDF and message together. If WhatsApp drops the text, use Copy message with link and paste it before sending.</p>
  {shared&&<div className="fin-notice">PDF requested. Check your downloads, attach the document, then press Send in WhatsApp.</div>}
  <footer><button onClick={close} disabled={busy}>Close</button>{invoice.status==="Draft"&&shared&&<button className="primary" disabled={busy} onClick={async()=>{if(!confirm("Confirm that you actually sent this invoice on WhatsApp."))return;setBusy(true);try{await onIssued();}finally{setBusy(false);}}}>Mark issued after sending</button>}</footer>
  </section></div>;
@@ -826,34 +836,54 @@ function InvoiceTable({
     </div>
   );
 }
-function Clients({ clients, add, edit, openInvoice }: any) {
+function Clients({clients,add,edit,openInvoice,onChanged}:{clients:Client[];add:()=>void;edit:(c:Client)=>void;openInvoice:(c:Client)=>void;onChanged:(message:string)=>Promise<void>}) {
+  const [filter,setFilter]=useState<"active"|"archived">("active");
+  const [decision,setDecision]=useState<{client:Client;action:"archive"|"restore"|"delete"}|null>(null);
+  const [busy,setBusy]=useState(false),[error,setError]=useState("");
+  const active=clients.filter(c=>!c.archived_at),archived=clients.filter(c=>!!c.archived_at);
+  const choose=(client:Client,action:"archive"|"restore"|"delete")=>{setError("");setDecision({client,action});};
+  const confirmAction=async()=>{
+    if(!decision||busy)return;setBusy(true);setError("");
+    try{
+      const {client,action}=decision;
+      const r=await fetch("/api/clients",{method:action==="delete"?"DELETE":"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:client.id,action,confirm:true})});
+      const j=await r.json();if(!r.ok)throw Error(j.error||"Unable to update client.");
+      setDecision(null);
+      await onChanged(client.company_name+(action==="delete"?" permanently deleted.":action==="archive"?" archived.":" restored."));
+    }catch(e){setError(e instanceof Error?e.message:"Unable to update client.");}finally{setBusy(false);}
+  };
   return (
     <>
       <div className="toolbar">
-        <div>
-          <h2>Clients</h2>
-          <span>Billing profiles and contact details</span>
-        </div>
-        <button className="primary" onClick={add}>
-          <Plus />
-          Add client
-        </button>
+        <div><h2>Clients</h2><span>Billing profiles and contact details</span></div>
+        <button className="primary" onClick={add}><Plus/>Add client</button>
+      </div>
+      <div className="fin-filter" aria-label="Client status">
+        <button type="button" className={filter==="active"?"primary":"fin-secondary"} onClick={()=>setFilter("active")}>Active ({active.length})</button>
+        <button type="button" className={filter==="archived"?"primary":"fin-secondary"} onClick={()=>setFilter("archived")}>Archived ({archived.length})</button>
       </div>
       <div className="cards">
-        {clients.map((c: Client) => (
+        {(filter==="active"?active:archived).map(c=>(
           <article key={c.id}>
             <div className="avatar">{c.company_name[0]}</div>
-            <h3>{c.company_name}</h3>
-            <p>{c.contact_name}</p>
-            <small>
-              <span className="client-contact-lines">{contactEmails(c).length?contactEmails(c).map((e,i)=><span key={e}>{e}{i===0&&contactEmails(c).length>1?" · Primary":""}</span>):<span>Email not added</span>}{contactPhones(c).length?contactPhones(c).map((p,i)=><span key={p}>{p}{i===0&&contactPhones(c).length>1?" · Primary":""}</span>):<span>WhatsApp not added</span>}{clientNtn(c.ntn)&&<span>Client NTN: {clientNtn(c.ntn)}</span>}</span>
-            </small>
-            <button onClick={() => openInvoice(c)}>
-              Create invoice <ChevronRight />
-            </button><button onClick={()=>edit(c)}>Edit billing details</button>
+            <h3>{c.company_name}</h3><p>{c.contact_name}</p>
+            <small><span className="client-contact-lines">{contactEmails(c).length?contactEmails(c).map((e,i)=><span key={e}>{e}{i===0&&contactEmails(c).length>1?" · Primary":""}</span>):<span>Email not added</span>}{contactPhones(c).length?contactPhones(c).map((p,i)=><span key={p}>{p}{i===0&&contactPhones(c).length>1?" · Primary":""}</span>):<span>WhatsApp not added</span>}{clientNtn(c.ntn)&&<span>Client NTN: {clientNtn(c.ntn)}</span>}</span></small>
+            {!c.archived_at&&<button onClick={()=>openInvoice(c)}>Create invoice <ChevronRight/></button>}
+            <button onClick={()=>edit(c)}>Edit billing details</button>
+            <button onClick={()=>choose(c,c.archived_at?"restore":"archive")}>{c.archived_at?"Restore client":"Archive client"}</button>
+            <button onClick={()=>choose(c,"delete")}><Trash2 size={16}/> Delete client</button>
           </article>
         ))}
       </div>
+      {!(filter==="active"?active:archived).length&&<div className="empty">No {filter} clients.</div>}
+      {decision&&<div className="overlay"><section className="modal small" role="dialog" aria-modal="true" aria-label="Confirm client action">
+        <button className="close" onClick={()=>setDecision(null)} disabled={busy} aria-label="Close"><X/></button>
+        <h2>{decision.action==="delete"?"Permanently delete":decision.action==="archive"?"Archive":"Restore"} client?</h2>
+        <p><strong>{decision.client.company_name}</strong></p>
+        <p>{decision.action==="delete"?"Permanent deletion cannot be undone. Clients with invoice or linked history cannot be deleted; archive them instead.":decision.action==="archive"?"The client will be hidden from new invoices. Recurring invoice generation will pause. Existing invoices, receipts and billing contacts remain intact.":"The client will be available for new invoices again. Previously active recurring templates will resume."}</p>
+        {error&&<div className="form-error" role="alert">{error}</div>}
+        <footer><button onClick={()=>setDecision(null)} disabled={busy}>Cancel</button>{decision.action==="delete"&&error&&<button onClick={()=>choose(decision.client,"archive")} disabled={busy}>Archive instead</button>}<button className="primary" onClick={()=>void confirmAction()} disabled={busy}>{busy?"Saving…":decision.action==="delete"?"Delete permanently":decision.action==="archive"?"Archive client":"Restore client"}</button></footer>
+      </section></div>}
     </>
   );
 }

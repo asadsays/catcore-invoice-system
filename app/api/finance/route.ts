@@ -15,7 +15,7 @@ export async function GET(req:Request){
  sql`SELECT r.*,i.invoice_number,i.client_snapshot->>'company_name' client FROM finance_receipts r JOIN invoices i ON r.invoice_id=i.id WHERE to_char(received_on,'YYYY-MM')=${period} ORDER BY received_on DESC,id DESC`,
  sql`SELECT * FROM finance_expenses WHERE to_char(spent_on,'YYYY-MM')=${period} ORDER BY spent_on DESC,id DESC`,
  sql`SELECT * FROM finance_sales ORDER BY id DESC`,
- sql`SELECT r.*,i.invoice_number,i.client_snapshot->>'company_name' client,i.total FROM finance_recurring r JOIN invoices i ON i.id=r.source_invoice_id ORDER BY r.id DESC`,
+ sql`SELECT r.*,i.invoice_number,i.client_snapshot->>'company_name' client,i.total,(c.archived_at IS NOT NULL) client_archived FROM finance_recurring r JOIN invoices i ON i.id=r.source_invoice_id LEFT JOIN clients c ON c.id=i.client_id ORDER BY r.id DESC`,
  sql`SELECT id,invoice_number,client_snapshot->>'company_name' client,total,paid_amount,status,issue_date,due_date,review_note,source_key,billing_period FROM invoices ORDER BY issue_date DESC,id DESC LIMIT 1000`,
  sql`SELECT c.*,i.invoice_number,i.client_snapshot->>'company_name' client,i.total,i.paid_amount,i.status invoice_status,
  CASE WHEN i.status IN ('Draft','Cancelled','Review') THEN 0 WHEN c.basis='Invoiced' THEN c.amount WHEN i.total>0 THEN ROUND(c.amount*LEAST(i.paid_amount/i.total,1),2) ELSE 0 END eligible

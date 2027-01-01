@@ -53,7 +53,7 @@ export async function generatePayroll(period:string){
 }
 export async function generateRecurring(period:string, automatic=false){
  await financeSchema();month(period);const sql=getSql(),today=pkDate();
- const all=await sql`SELECT r.*,i.client_id,i.client_snapshot,i.line_items,i.tax_rate,i.discount,i.delivery,i.notes FROM finance_recurring r JOIN invoices i ON i.id=r.source_invoice_id WHERE r.active=true AND r.start_month<=${period}`;
+ const all=await sql`SELECT r.*,i.client_id,i.client_snapshot,i.line_items,i.tax_rate,i.discount,i.delivery,i.notes FROM finance_recurring r JOIN invoices i ON i.id=r.source_invoice_id LEFT JOIN clients c ON c.id=i.client_id WHERE r.active=true AND r.start_month<=${period} AND c.archived_at IS NULL`;
  const out=[];
  for(const r of all){
   const [y,m]=period.split("-").map(Number);

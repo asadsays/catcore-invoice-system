@@ -6,7 +6,16 @@ const fail=(error:string,status=400)=>NextResponse.json({error},{status});
 async function save(req:Request,edit:boolean){
  try{
   const denied=await requireAuth(req);if(denied)return denied;
-  const b=await req.json();if((edit&&!/^\d+$/.test(String(b.id)))||!b.contact_name?.trim()||!b.company_name?.trim())return fail("Contact and company are required.");
+  const b=await req.json();
+  if(edit&&["archive","restore"].includes(b.action)){
+   if(!/^\d{1,15}$/.test(String(b.id)))return fail("Invalid client.");
+   await ensureSchema();const sql=getSql();
+   const rows=b.action==="archive"
+    ?await sql`UPDATE clients SET archived_at=COALESCE(archived_at,NOW()) WHERE id=${b.id} RETURNING *`
+    :await sql`UPDATE clients SET archived_at=NULL WHERE id=${b.id} RETURNING *`;
+   return rows.length?NextResponse.json(rows[0]):fail("Client not found.",404);
+  }
+  if((edit&&!/^\d+$/.test(String(b.id)))||!b.contact_name?.trim()||!b.company_name?.trim())return fail("Contact and company are required.");
   if(isCompanyNtn(b.ntn))return fail("That is Catcore Solutions’ NTN. Leave client NTN blank or enter the client’s own NTN.");
   await ensureSchema();const sql=getSql(),existing=edit?(await sql`SELECT * FROM clients WHERE id=${b.id}`)[0]:null;
   if(edit&&!existing)return fail("Client not found.",404);
@@ -20,3 +29,17 @@ async function save(req:Request,edit:boolean){
 }
 export async function POST(req:Request){return save(req,false);}
 export async function PATCH(req:Request){return save(req,true);}
+
+export async function DELETE(req:Request){
+ try{
+  const denied=await requireAuth(req);if(denied)return denied;
+  const b=await req.json(),id=String(b.id||"");
+  if(!/^\d{1,15}$/.test(id)||b.confirm!==true)return fail("Confirm permanent deletion first.");
+  await ensureSchema();const sql=getSql();
+  // Never cascade or delete the invoice, receipts or recurring templates.
+  const rows=await sql`DELETE FROM clients c WHERE c.id=${id} AND NOT EXISTS(SELECT 1 FROM invoices i WHERE i.client_id=c.id) RETURNING c.id`;
+  if(rows.length)return NextResponse.json({deleted:true});
+  const existing=await sql`SELECT id FROM clients WHERE id=${id}`;
+  return existing.length?fail("This client has invoice history. Archive the client instead.",409):fail("Client not found.",404);
+ }catch(e){if((e as {code?:string})?.code==="23503")return fail("This client has linked records. Archive the client instead.",409);console.error("[client delete]",e);return fail("Unable to delete client.",500);}
+}
