@@ -8,7 +8,7 @@ const date=(v:unknown)=>{const s=String(v||"").slice(0,10);if(!s||s==="-")return
 export async function invoicePdf(inv:any,banks:Bank[],url?:string){
  const doc=new jsPDF({format:"a4",unit:"mm",compress:true,putOnlyUsedFonts:true});const left=31,right=179,width=148;
  doc.addFileToVFS("Catcore-Regular.ttf",regularFont);doc.addFont("Catcore-Regular.ttf","Catcore","normal");doc.addFileToVFS("Catcore-Bold.ttf",boldFont);doc.addFont("Catcore-Bold.ttf","Catcore","bold");
- const text=(size=10,bold=false,cyan=false)=>{doc.setFont("Catcore",bold?"bold":"normal");doc.setFontSize(size);doc.setTextColor(...(cyan?[7,157,183] as const:[60,60,60] as const));};
+ const text=(size=10,bold=false,cyan=false)=>{doc.setFont("Catcore",bold?"bold":"normal");doc.setFontSize(size);if(cyan)doc.setTextColor(7,157,183);else doc.setTextColor(60,60,60);};
  let y=0;
  const header=(continued=false)=>{text(9);doc.text("Catcore Invoice",8,10);doc.text(String(inv.invoice_number||"DRAFT - pending approval"),202,10,{align:"right"});doc.setFillColor(7,157,183);doc.rect(20,19,170,2.4,"F");doc.addImage(logo,"PNG",132,37,51,20.4);text(28,true,true);doc.text("Invoice",left,67);text(12,true,true);doc.text("Submitted on "+date(inv.issue_date),left,76);if(inv.due_date){text(10);doc.text("Due "+date(inv.due_date),right,76,{align:"right"});}y=89;if(continued){text(10,true);doc.text("Continued",left,y);y+=9;}};
  const room=(h:number)=>{if(y+h>248){doc.addPage();header(true);}};
