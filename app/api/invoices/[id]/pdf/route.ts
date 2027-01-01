@@ -4,6 +4,7 @@ import { getSql, ensureSchema } from "@/lib/db";
 import { getBanks } from "@/lib/payments";
 import { invoicePdf } from "@/lib/invoice-pdf";
 import { invoiceLink } from "@/lib/invoice-link";
+import { financeSchema } from "@/lib/finance";
 export const runtime = "nodejs";
 export async function POST(
   req: Request,
@@ -15,14 +16,15 @@ export async function POST(
     const { id } = await params;
     if (!/^\d+$/.test(id))
       return NextResponse.json({ error: "Invalid invoice" }, { status: 400 });
-    await ensureSchema();
+    await financeSchema();
     const rows = await getSql()`SELECT * FROM invoices WHERE id=${id}`;
     if (!rows[0])
       return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
-    const pdf = await invoicePdf(
+    const originals=await getSql()`SELECT content_base64 FROM finance_original_pdfs WHERE invoice_id=${id}`;
+    const pdf = originals.length ? Buffer.from(originals[0].content_base64,"base64") : await invoicePdf(
       rows[0],
       await getBanks(),
-      await invoiceLink(id),
+      rows[0].status === "Draft" || rows[0].status === "Review" ? undefined : await invoiceLink(id),
     );
     return new NextResponse(new Uint8Array(pdf), {
       headers: {

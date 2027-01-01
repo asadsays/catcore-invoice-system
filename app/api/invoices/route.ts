@@ -2,6 +2,7 @@ import { calculateInvoice } from "@/lib/calculations";
 import { NextResponse } from "next/server";
 import { ensureSchema, getSql, first } from "@/lib/db";
 import { requireAuth } from "@/lib/auth";
+import { financeSchema } from "@/lib/finance";
 export async function POST(req: Request) {
   try {
     const denied = await requireAuth(req);
@@ -37,10 +38,9 @@ export async function POST(req: Request) {
       delivery,
       total,
     } = calculated;
-    await ensureSchema();
+    await financeSchema();
     const sql = getSql();
-    const year = new Date(b.issue_date).getUTCFullYear();
-    const out = await sql`WITH allocated AS (SELECT nextval(pg_get_serial_sequence('invoices','id')) AS id) INSERT INTO invoices(id,invoice_number,client_id,client_snapshot,issue_date,due_date,status,line_items,subtotal,tax_rate,tax_amount,discount,delivery,total,notes) SELECT id,${'CAT-'+year+'-'} || CASE WHEN length(id::text)<4 THEN lpad(id::text,4,'0') ELSE id::text END,${b.client.id},${JSON.stringify(b.client)}::jsonb,${b.issue_date}::date,${b.due_date||null}::date,${b.status||'Draft'},${JSON.stringify(items)}::jsonb,${subtotal},${taxRate},${taxAmount},${discount},${delivery},${total},${b.notes||''} FROM allocated RETURNING *`;
+    const out = await sql`WITH allocated AS (UPDATE finance_invoice_counter SET last_number=last_number+1 WHERE id=1 RETURNING last_number) INSERT INTO invoices(invoice_number,legacy_number,client_id,client_snapshot,issue_date,due_date,status,line_items,subtotal,tax_rate,tax_amount,discount,delivery,total,notes) SELECT 'Catcore invoice '||last_number,last_number,${b.client.id},${JSON.stringify(b.client)}::jsonb,${b.issue_date}::date,${b.due_date||null}::date,${b.status||'Draft'},${JSON.stringify(items)}::jsonb,${subtotal},${taxRate},${taxAmount},${discount},${delivery},${total},${b.notes||''} FROM allocated RETURNING *`;
     return NextResponse.json(first(out), { status: 201 });
   } catch (e) {
     console.error("[invoices]", e);

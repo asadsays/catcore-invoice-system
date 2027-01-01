@@ -35,7 +35,9 @@ export async function POST(
     const inv = first<any>(await sql`SELECT * FROM invoices WHERE id=${id}`);
     if (!inv)
       return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
-    const client = inv.client_snapshot;
+    const current=first<any>(await sql`SELECT email,contact_name FROM clients WHERE id=${inv.client_id}`);
+    const client={...inv.client_snapshot,email:current?.email||inv.client_snapshot.email};
+    if(inv.status==="Review"||inv.status==="Cancelled")return NextResponse.json({error:"Reconcile this invoice before sending."},{status:400});
     if (!client.email)
       return NextResponse.json(
         { error: "Client email is missing." },

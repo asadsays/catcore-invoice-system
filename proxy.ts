@@ -6,7 +6,7 @@ export async function proxy(request: NextRequest) {
     pathname === "/login" ||
     /^\/invoice\/[a-f0-9]{64}$/.test(pathname) ||
     pathname.startsWith("/api/auth/") ||
-    pathname === "/api/health"
+    pathname === "/api/health" || pathname === "/api/finance/cron"
   )
     return NextResponse.next({
       headers: {

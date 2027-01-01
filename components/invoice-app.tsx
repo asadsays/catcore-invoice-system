@@ -2,9 +2,11 @@
 import { useEffect, useMemo, useState } from "react";
 import OnlineInvoice from "@/components/online-invoice";
 import PaymentSettings from "@/components/payment-settings";
+import FinanceWorkspace from "@/components/finance-workspace";
 import { calculateInvoice } from "@/lib/calculations";
 import {
   LayoutDashboard,
+  Wallet,
   FileText,
   Users,
   Layers3,
@@ -109,7 +111,7 @@ const emptyDraft = (): Draft => ({
   discount: 0,
   delivery: 0,
   notes: "Please use the invoice number as your payment reference.",
-  status: "Sent",
+  status: "Draft",
 });
 const money = (v: unknown) =>
   "Rs" + Number(v || 0).toLocaleString("en-PK", { maximumFractionDigits: 2 });
@@ -125,6 +127,8 @@ export default function InvoiceApp() {
     >(null),
     [draft, setDraft] = useState<Draft>(emptyDraft),
     [busy, setBusy] = useState(false),
+    [approvalError,setApprovalError]=useState(""),
+    [editingClient,setEditingClient]=useState<Client|null>(null),
     [command, setCommand] = useState("");
   const [notice, setNotice] = useState(""),
     [health, setHealth] = useState({
@@ -175,10 +179,7 @@ export default function InvoiceApp() {
           rate: Number(service.default_rate),
         },
       ];
-    else if (client)
-      d.line_items = [
-        { description: "Social Media Retainer", quantity: 1, rate: 60000 },
-      ];
+
     d.tax_rate = Number(client?.default_tax || 0);
     setDraft(d);
     setDialog("invoice");
@@ -198,7 +199,7 @@ export default function InvoiceApp() {
       discount: Number(inv.discount),
       delivery: Number(inv.delivery),
       notes: inv.notes,
-      status: "Sent",
+      status: "Draft",
     });
     setDialog("invoice");
   };
@@ -244,7 +245,7 @@ export default function InvoiceApp() {
   const approve = async () => {
     if (result.error) return setNotice(result.error);
     if (!draft.client) return setNotice("Please select a client.");
-    setBusy(true);
+    setBusy(true);setApprovalError("");
     try {
       const r = await fetch("/api/invoices", {
         method: "POST",
@@ -258,7 +259,7 @@ export default function InvoiceApp() {
       await load();
       setView("Invoices");
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : "Unable to create invoice");
+      setApprovalError(e instanceof Error ? e.message : "Unable to create invoice");
     } finally {
       setBusy(false);
     }
@@ -343,16 +344,19 @@ export default function InvoiceApp() {
     }
   };
   const status = async (inv: Invoice, value: string) => {
-    await fetch(`/api/invoices/${inv.id}`, {
+    if(value==="Paid"||value==="Partially Paid"){setNotice("Record payment in Finance → Receipts.");setView("Finance");return;}
+    const response=await fetch(`/api/invoices/${inv.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: value }),
     });
+    if(!response.ok){setNotice("Unable to change status. Invoices with recorded payments must be reconciled.");return;}
     await load();
   };
   const nav = [
     ["Overview", LayoutDashboard],
     ["Invoices", FileText],
+    ["Finance", Wallet],
     ["Clients", Users],
     ["Services", Layers3],
     ["Settings", Settings],
@@ -429,6 +433,7 @@ export default function InvoiceApp() {
                 setView={setView}
               />
             ) : null}
+            {view === "Finance" ? <FinanceWorkspace refreshParent={() => { void load(); }} /> : null}
             {view === "Invoices" ? (
               <Invoices
                 invoices={data.invoices}
@@ -444,7 +449,8 @@ export default function InvoiceApp() {
             {view === "Clients" ? (
               <Clients
                 clients={data.clients}
-                add={() => setDialog("client")}
+                add={() => {setEditingClient(null);setDialog("client");}}
+                edit={(c:Client)=>{setEditingClient(c);setDialog("client");}}
                 openInvoice={openInvoice}
               />
             ) : null}
@@ -487,11 +493,13 @@ export default function InvoiceApp() {
           calc={calc}
           back={() => setDialog("invoice")}
           approve={approve}
+          approvalError={approvalError}
           busy={busy}
         />
       ) : null}
       {dialog === "client" ? (
         <CreateClient
+          initial={editingClient}
           close={() => setDialog(null)}
           done={async () => {
             setDialog(null);
@@ -525,9 +533,9 @@ function Overview({
     <>
       <section className="metrics">
         <article>
-          <span>Revenue this month</span>
+          <span>Billed this month</span>
           <strong>{money(m.month_revenue)}</strong>
-          <small>Approved invoices</small>
+          <small>Excludes drafts and review records</small>
         </article>
         <article>
           <span>Outstanding</span>
@@ -563,7 +571,7 @@ function Overview({
       <div className="title">
         <div>
           <h2>Quick invoices</h2>
-          <p>Routine clients, ready as editable drafts.</p>
+          <p>Select a client to begin a new draft.</p>
         </div>
         <button onClick={() => setView("Clients")}>Manage clients →</button>
       </div>
@@ -574,8 +582,7 @@ function Overview({
             <h3>{c.company_name}</h3>
             <p>{c.contact_name}</p>
             <div>
-              <span>Social Media Retainer</span>
-              <b>Rs60,000</b>
+              <span>Open editable invoice</span>
             </div>
             <button onClick={() => openInvoice(c)}>
               <Eye />
@@ -621,14 +628,16 @@ function Invoices({
   email,
   status,
 }: any) {
+  const [query,setQuery]=useState(""),[filter,setFilter]=useState("All");
+  const filtered=invoices.filter((i:Invoice)=>(filter==="All"||i.status===filter)&&[i.invoice_number,i.client_snapshot.company_name,...i.line_items.map(x=>x.description)].join(" ").toLowerCase().includes(query.toLowerCase()));
   return (
     <section>
       <div className="toolbar">
-        <h2>All invoices</h2>
-        <span>{invoices.length} records</span>
+        <h2>All invoices</h2><span>{filtered.length} / {invoices.length} records</span>
       </div>
+      <div className="fin-filter"><input aria-label="Search invoices" placeholder="Search invoice, client or service" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="Invoice status filter" value={filter} onChange={e=>setFilter(e.target.value)}>{["All","Draft","Sent","Paid","Partially Paid","Overdue","Imported","Review","Cancelled"].map(s=><option key={s}>{s}</option>)}</select></div>
       <InvoiceTable
-        invoices={invoices}
+        invoices={filtered}
         actions={{ duplicate, pdf, webView, copyLink, whatsapp, email, status }}
       />
     </section>
@@ -669,6 +678,9 @@ function InvoiceTable({
                 <option>Draft</option>
                 <option>Sent</option>
                 <option>Paid</option>
+                <option>Partially Paid</option>
+                <option>Imported</option>
+                <option>Review</option>
                 <option>Overdue</option>
                 <option>Cancelled</option>
               </select>
@@ -718,11 +730,11 @@ function InvoiceTable({
                 </button>
                 <button
                   className="action-main"
-                  title="Download A5 PDF with QR code"
+                  title="Download invoice PDF"
                   onClick={() => actions.pdf(inv)}
                 >
                   <QrCode />
-                  <span>PDF + QR</span>
+                  <span>Download PDF</span>
                 </button>
                 <button title="WhatsApp" onClick={() => actions.whatsapp(inv)}>
                   <MessageCircle />
@@ -742,7 +754,7 @@ function InvoiceTable({
     </div>
   );
 }
-function Clients({ clients, add, openInvoice }: any) {
+function Clients({ clients, add, edit, openInvoice }: any) {
   return (
     <>
       <div className="toolbar">
@@ -770,7 +782,7 @@ function Clients({ clients, add, openInvoice }: any) {
             </small>
             <button onClick={() => openInvoice(c)}>
               Create invoice <ChevronRight />
-            </button>
+            </button><button onClick={()=>edit(c)}>Edit billing details</button>
           </article>
         ))}
       </div>
@@ -1047,7 +1059,7 @@ function InvoiceEditor({
             className="primary"
             disabled={
               !draft.client ||
-              !draft.line_items.some((x: Item) => x.description && x.rate >= 0)
+              !draft.line_items.length || draft.line_items.some((x: Item) => !x.description.trim() || x.rate < 0 || x.quantity <= 0) || !draft.issue_date
             }
             onClick={preview}
           >
@@ -1059,7 +1071,7 @@ function InvoiceEditor({
     </div>
   );
 }
-function Preview({ draft, calc, back, approve, busy }: any) {
+function Preview({ draft, calc, back, approve, busy, approvalError }: any) {
   const [url, setUrl] = useState(""),
     [error, setError] = useState(""),
     [banks, setBanks] = useState<any[]>([]);
@@ -1113,7 +1125,7 @@ function Preview({ draft, calc, back, approve, busy }: any) {
         aria-modal="true"
         aria-label="Invoice preview"
       >
-        <label>MANDATORY PREVIEW · A5</label>
+        <label>MANDATORY PREVIEW · A4</label>
         <h2>Invoice for {draft.client.company_name}</h2>
         <p>
           Review the details below. The online link and QR are added after
@@ -1122,15 +1134,16 @@ function Preview({ draft, calc, back, approve, busy }: any) {
         {error ? (
           <p role="alert">{error}</p>
         ) : !url ? (
-          <p>Preparing A5 preview…</p>
+          <p>Preparing A4 preview…</p>
         ) : (
           <>
             <a href={url} target="_blank" rel="noreferrer">
-              Open exact A5 PDF preview
+              Open exact A4 PDF preview
             </a>
             <OnlineInvoice invoice={invoice} banks={banks} preview />
           </>
         )}
+        {approvalError ? <p role="alert" className="fin-error">{approvalError}</p>:null}
         <footer>
           <button onClick={back}>Continue editing</button>
           <button
@@ -1146,8 +1159,8 @@ function Preview({ draft, calc, back, approve, busy }: any) {
     </div>
   );
 }
-function CreateClient({ close, done }: any) {
-  const [f, setF] = useState({
+function CreateClient({ close, done, initial }: any) {
+  const [f, setF] = useState(initial||{
       contact_name: "",
       company_name: "",
       email: "",
@@ -1161,7 +1174,7 @@ function CreateClient({ close, done }: any) {
   const save = async () => {
     setBusy(true);
     const r = await fetch("/api/clients", {
-      method: "POST",
+      method: initial?"PATCH":"POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(f),
     });
@@ -1172,7 +1185,7 @@ function CreateClient({ close, done }: any) {
   };
   return (
     <SmallForm
-      title="Add client"
+      title={initial?"Edit client billing profile":"Add client"}
       close={close}
       save={save}
       busy={busy}

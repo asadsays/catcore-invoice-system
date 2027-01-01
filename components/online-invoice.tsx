@@ -72,7 +72,7 @@ export default function OnlineInvoice({
             {invoice.line_items.flatMap((x: any, i: number) => [
               <tr key={i}>
                 <td>{x.description}</td>
-                <td>{x.quantity}</td>
+                <td>{x.display_quantity||x.quantity}</td>
                 <td>{money(x.rate)}</td>
                 <td>{money(x.amount??Number(x.quantity) * Number(x.rate))}</td>
               </tr>,

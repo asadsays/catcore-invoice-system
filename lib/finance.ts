@@ -1,0 +1,54 @@
+import { ensureSchema, getSql } from "./db";
+import { calculateInvoice } from "./calculations";
+let schema: Promise<void> | null = null;
+export const pkDate=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Karachi",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+export const money=(v:unknown,allowZero=false)=>{const n=Number(v);if(!Number.isFinite(n)||n<0||(!allowZero&&n===0)||n>1e10)throw Error("Enter a valid PKR amount.");return Math.round(n*100)/100;};
+export const string=(v:unknown,max=300,required=true)=>{const s=String(v??"").trim();if((required&&!s)||s.length>max)throw Error("Required text is missing or too long.");return s;};
+export const date=(v:unknown)=>{const s=String(v||"");if(!/^\d{4}-\d{2}-\d{2}$/.test(s)||Number.isNaN(Date.parse(s))||new Date(s).toISOString().slice(0,10)!==s)throw Error("Enter a valid date.");return s;};
+export const month=(v:unknown)=>{const s=String(v||"");if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(s))throw Error("Enter a valid month.");return s;};
+export const id=(v:unknown)=>{const s=String(v||"");if(!/^\d{1,15}$/.test(s)||s==="0")throw Error("Select a record.");return s;};
+export async function financeSchema(){
+ if(schema)return schema;
+ schema=(async()=>{
+  await ensureSchema(); const sql=getSql();
+  await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS source_key TEXT UNIQUE, ADD COLUMN IF NOT EXISTS legacy_number INTEGER, ADD COLUMN IF NOT EXISTS review_note TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS paid_amount NUMERIC(14,2) NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS recurring_key TEXT UNIQUE, ADD COLUMN IF NOT EXISTS billing_period TEXT`;
+  await sql`CREATE TABLE IF NOT EXISTS finance_invoice_counter(id INTEGER PRIMARY KEY CHECK(id=1), last_number INTEGER NOT NULL DEFAULT 0)`;
+  await sql`INSERT INTO finance_invoice_counter(id,last_number) VALUES(1,0) ON CONFLICT DO NOTHING`;
+  await sql`CREATE TABLE IF NOT EXISTS finance_original_pdfs(invoice_id BIGINT PRIMARY KEY REFERENCES invoices(id), content_base64 TEXT NOT NULL)`;
+  await sql`CREATE TABLE IF NOT EXISTS finance_employees(id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, designation TEXT NOT NULL DEFAULT '', salary NUMERIC(14,2) NOT NULL CHECK(salary>=0), joined DATE, active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ DEFAULT NOW())`;
+  await sql`ALTER TABLE finance_employees ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS import_key TEXT UNIQUE`;
+  await sql`CREATE TABLE IF NOT EXISTS finance_payroll(id BIGSERIAL PRIMARY KEY, employee_id BIGINT NOT NULL REFERENCES finance_employees(id), period TEXT NOT NULL, basic NUMERIC(14,2) NOT NULL CHECK(basic>=0), bonus NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(bonus>=0), deduction NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(deduction>=0), status TEXT NOT NULL DEFAULT 'Draft' CHECK(status IN ('Draft','Paid')), paid_on DATE, note TEXT DEFAULT '', UNIQUE(employee_id,period), CHECK(basic+bonus>=deduction))`;
+  await sql`CREATE TABLE IF NOT EXISTS finance_loans(id BIGSERIAL PRIMARY KEY, employee_id BIGINT REFERENCES finance_employees(id), borrower TEXT NOT NULL, principal NUMERIC(14,2) NOT NULL CHECK(principal>0), repaid NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(repaid>=0 AND repaid<=principal), request_date DATE NOT NULL, disbursed_on DATE, status TEXT NOT NULL DEFAULT 'Requested' CHECK(status IN ('Requested','Approved','Disbursed','Repaid','Rejected')), note TEXT NOT NULL DEFAULT '')`;
+  await sql`ALTER TABLE finance_loans ADD COLUMN IF NOT EXISTS import_key TEXT UNIQUE`;
+  await sql`CREATE TABLE IF NOT EXISTS finance_loan_repayments(id BIGSERIAL PRIMARY KEY,loan_id BIGINT NOT NULL REFERENCES finance_loans(id),amount NUMERIC(14,2) NOT NULL CHECK(amount>0),received_on DATE NOT NULL,note TEXT DEFAULT '')`;
+  await sql`CREATE TABLE IF NOT EXISTS finance_receipts(id BIGSERIAL PRIMARY KEY,invoice_id BIGINT NOT NULL REFERENCES invoices(id),amount NUMERIC(14,2) NOT NULL CHECK(amount>0),received_on DATE NOT NULL,method TEXT NOT NULL,reference TEXT DEFAULT '',created_at TIMESTAMPTZ DEFAULT NOW())`;
+  await sql`CREATE TABLE IF NOT EXISTS finance_expenses(id BIGSERIAL PRIMARY KEY,category TEXT NOT NULL,description TEXT NOT NULL,amount NUMERIC(14,2) NOT NULL CHECK(amount>0),spent_on DATE NOT NULL,reference TEXT DEFAULT '',created_at TIMESTAMPTZ DEFAULT NOW())`;
+  await sql`CREATE TABLE IF NOT EXISTS finance_sales(id BIGSERIAL PRIMARY KEY,client TEXT NOT NULL,description TEXT NOT NULL,amount NUMERIC(14,2) NOT NULL CHECK(amount>=0),stage TEXT NOT NULL CHECK(stage IN ('Lead','Proposal','Won','Lost')), expected_on DATE,note TEXT DEFAULT '')`;
+  await sql`CREATE TABLE IF NOT EXISTS finance_recurring(id BIGSERIAL PRIMARY KEY,source_invoice_id BIGINT NOT NULL UNIQUE REFERENCES invoices(id),label TEXT NOT NULL,active BOOLEAN NOT NULL DEFAULT FALSE,start_month TEXT NOT NULL,day INTEGER NOT NULL DEFAULT 31 CHECK(day BETWEEN 1 AND 31),created_at TIMESTAMPTZ DEFAULT NOW())`;
+ })().catch(e=>{schema=null;throw e});return schema;
+}
+export async function generatePayroll(period:string){
+ await financeSchema();month(period);
+ return getSql()`INSERT INTO finance_payroll(employee_id,period,basic) SELECT id,${period},salary FROM finance_employees WHERE active=true AND (joined IS NULL OR to_char(joined,'YYYY-MM')<=${period}) ON CONFLICT(employee_id,period) DO NOTHING RETURNING id`;
+}
+export async function generateRecurring(period:string, automatic=false){
+ await financeSchema();month(period);const sql=getSql(),today=pkDate();
+ const all=await sql`SELECT r.*,i.client_id,i.client_snapshot,i.line_items,i.tax_rate,i.discount,i.delivery,i.notes FROM finance_recurring r JOIN invoices i ON i.id=r.source_invoice_id WHERE r.active=true AND r.start_month<=${period}`;
+ const out=[];
+ for(const r of all){
+  const [y,m]=period.split("-").map(Number);
+  const last=new Date(Date.UTC(y,m,0)).getUTCDate(),day=Math.min(Number(r.day),last);
+  const issued=period+"-"+String(day).padStart(2,"0");
+  if(automatic&&today<issued)continue;
+  const stamp=new Intl.DateTimeFormat("en-GB",{month:"short",year:"2-digit",timeZone:"UTC"}).format(new Date(Date.UTC(y,m-1,1))).replace(" ","-");
+  const fullMonth=new Intl.DateTimeFormat("en-GB",{month:"long",timeZone:"UTC"}).format(new Date(Date.UTC(y,m-1,1)));
+  const items=(r.line_items as any[]).map(x=>({description:String(x.description).replace(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[ -]\d{2,4}\b/gi,stamp).replace(/\((?:January|February|March|April|May|June|July|August|September|October|November|December)\)/gi,"("+fullMonth+")"),quantity:Number(x.quantity),rate:Number(x.rate),card_tax_rate:Number(x.card_tax_rate||0)}));
+  const c=calculateInvoice({line_items:items,tax_rate:Number(r.tax_rate),discount:Number(r.discount),delivery:Number(r.delivery)});
+  const key=String(r.id)+":"+period;
+  const rows=await sql`WITH allocated AS (UPDATE finance_invoice_counter SET last_number=last_number+1 WHERE id=1 AND NOT EXISTS(SELECT 1 FROM invoices WHERE recurring_key=${key}) RETURNING last_number)
+  INSERT INTO invoices(invoice_number,legacy_number,client_id,client_snapshot,issue_date,due_date,status,line_items,subtotal,tax_rate,tax_amount,discount,delivery,total,notes,recurring_key,billing_period)
+  SELECT 'Catcore invoice '||last_number,last_number,${r.client_id},${JSON.stringify(r.client_snapshot)}::jsonb,${issued}::date,${issued}::date+7,'Draft',${JSON.stringify(c.items)}::jsonb,${c.sub},${c.taxRate},${c.tax},${c.discount},${c.delivery},${c.total},${r.notes},${key},${period} FROM allocated ON CONFLICT(recurring_key) DO NOTHING RETURNING id`;
+  out.push(...rows);
+ }
+ return out;
+}
