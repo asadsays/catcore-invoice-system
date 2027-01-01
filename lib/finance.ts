@@ -10,21 +10,28 @@ export const id=(v:unknown)=>{const s=String(v||"");if(!/^\d{1,15}$/.test(s)||s=
 export async function financeSchema(){
  if(schema)return schema;
  schema=(async()=>{
-  await ensureSchema(); const sql=getSql();
-  await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS source_key TEXT UNIQUE, ADD COLUMN IF NOT EXISTS legacy_number INTEGER, ADD COLUMN IF NOT EXISTS review_note TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS paid_amount NUMERIC(14,2) NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS recurring_key TEXT UNIQUE, ADD COLUMN IF NOT EXISTS billing_period TEXT`;
-  await sql`CREATE TABLE IF NOT EXISTS finance_invoice_counter(id INTEGER PRIMARY KEY CHECK(id=1), last_number INTEGER NOT NULL DEFAULT 0)`;
-  await sql`INSERT INTO finance_invoice_counter(id,last_number) VALUES(1,0) ON CONFLICT DO NOTHING`;
-  await sql`CREATE TABLE IF NOT EXISTS finance_original_pdfs(invoice_id BIGINT PRIMARY KEY REFERENCES invoices(id), content_base64 TEXT NOT NULL)`;
-  await sql`CREATE TABLE IF NOT EXISTS finance_employees(id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, designation TEXT NOT NULL DEFAULT '', salary NUMERIC(14,2) NOT NULL CHECK(salary>=0), joined DATE, active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ DEFAULT NOW())`;
-  await sql`ALTER TABLE finance_employees ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS import_key TEXT UNIQUE`;
-  await sql`CREATE TABLE IF NOT EXISTS finance_payroll(id BIGSERIAL PRIMARY KEY, employee_id BIGINT NOT NULL REFERENCES finance_employees(id), period TEXT NOT NULL, basic NUMERIC(14,2) NOT NULL CHECK(basic>=0), bonus NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(bonus>=0), deduction NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(deduction>=0), status TEXT NOT NULL DEFAULT 'Draft' CHECK(status IN ('Draft','Paid')), paid_on DATE, note TEXT DEFAULT '', UNIQUE(employee_id,period), CHECK(basic+bonus>=deduction))`;
-  await sql`CREATE TABLE IF NOT EXISTS finance_loans(id BIGSERIAL PRIMARY KEY, employee_id BIGINT REFERENCES finance_employees(id), borrower TEXT NOT NULL, principal NUMERIC(14,2) NOT NULL CHECK(principal>0), repaid NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(repaid>=0 AND repaid<=principal), request_date DATE NOT NULL, disbursed_on DATE, status TEXT NOT NULL DEFAULT 'Requested' CHECK(status IN ('Requested','Approved','Disbursed','Repaid','Rejected')), note TEXT NOT NULL DEFAULT '')`;
-  await sql`ALTER TABLE finance_loans ADD COLUMN IF NOT EXISTS import_key TEXT UNIQUE`;
-  await sql`CREATE TABLE IF NOT EXISTS finance_loan_repayments(id BIGSERIAL PRIMARY KEY,loan_id BIGINT NOT NULL REFERENCES finance_loans(id),amount NUMERIC(14,2) NOT NULL CHECK(amount>0),received_on DATE NOT NULL,note TEXT DEFAULT '')`;
-  await sql`CREATE TABLE IF NOT EXISTS finance_receipts(id BIGSERIAL PRIMARY KEY,invoice_id BIGINT NOT NULL REFERENCES invoices(id),amount NUMERIC(14,2) NOT NULL CHECK(amount>0),received_on DATE NOT NULL,method TEXT NOT NULL,reference TEXT DEFAULT '',created_at TIMESTAMPTZ DEFAULT NOW())`;
-  await sql`CREATE TABLE IF NOT EXISTS finance_expenses(id BIGSERIAL PRIMARY KEY,category TEXT NOT NULL,description TEXT NOT NULL,amount NUMERIC(14,2) NOT NULL CHECK(amount>0),spent_on DATE NOT NULL,reference TEXT DEFAULT '',created_at TIMESTAMPTZ DEFAULT NOW())`;
-  await sql`CREATE TABLE IF NOT EXISTS finance_sales(id BIGSERIAL PRIMARY KEY,client TEXT NOT NULL,description TEXT NOT NULL,amount NUMERIC(14,2) NOT NULL CHECK(amount>=0),stage TEXT NOT NULL CHECK(stage IN ('Lead','Proposal','Won','Lost')), expected_on DATE,note TEXT DEFAULT '')`;
-  await sql`CREATE TABLE IF NOT EXISTS finance_recurring(id BIGSERIAL PRIMARY KEY,source_invoice_id BIGINT NOT NULL UNIQUE REFERENCES invoices(id),label TEXT NOT NULL,active BOOLEAN NOT NULL DEFAULT FALSE,start_month TEXT NOT NULL,day INTEGER NOT NULL DEFAULT 31 CHECK(day BETWEEN 1 AND 31),created_at TIMESTAMPTZ DEFAULT NOW())`;
+  const sql=getSql();
+  const existing=await sql`SELECT to_regclass('public.finance_schema_v2') marker,to_regclass('public.invoices') invoice_table`;
+  if(existing[0]?.marker)return;
+  if(!existing[0]?.invoice_table)await ensureSchema();
+  await sql.transaction([
+  sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS source_key TEXT UNIQUE, ADD COLUMN IF NOT EXISTS legacy_number INTEGER, ADD COLUMN IF NOT EXISTS review_note TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS paid_amount NUMERIC(14,2) NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS recurring_key TEXT UNIQUE, ADD COLUMN IF NOT EXISTS billing_period TEXT`,
+  sql`CREATE TABLE IF NOT EXISTS finance_invoice_counter(id INTEGER PRIMARY KEY CHECK(id=1), last_number INTEGER NOT NULL DEFAULT 0)`,
+  sql`INSERT INTO finance_invoice_counter(id,last_number) VALUES(1,0) ON CONFLICT DO NOTHING`,
+  sql`CREATE TABLE IF NOT EXISTS finance_original_pdfs(invoice_id BIGINT PRIMARY KEY REFERENCES invoices(id), content_base64 TEXT NOT NULL)`,
+  sql`CREATE TABLE IF NOT EXISTS finance_employees(id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, designation TEXT NOT NULL DEFAULT '', salary NUMERIC(14,2) NOT NULL CHECK(salary>=0), joined DATE, active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ DEFAULT NOW())`,
+  sql`ALTER TABLE finance_employees ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS import_key TEXT UNIQUE`,
+  sql`CREATE TABLE IF NOT EXISTS finance_payroll(id BIGSERIAL PRIMARY KEY, employee_id BIGINT NOT NULL REFERENCES finance_employees(id), period TEXT NOT NULL, basic NUMERIC(14,2) NOT NULL CHECK(basic>=0), bonus NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(bonus>=0), deduction NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(deduction>=0), status TEXT NOT NULL DEFAULT 'Draft' CHECK(status IN ('Draft','Paid')), paid_on DATE, note TEXT DEFAULT '', UNIQUE(employee_id,period), CHECK(basic+bonus>=deduction))`,
+  sql`CREATE TABLE IF NOT EXISTS finance_loans(id BIGSERIAL PRIMARY KEY, employee_id BIGINT REFERENCES finance_employees(id), borrower TEXT NOT NULL, principal NUMERIC(14,2) NOT NULL CHECK(principal>0), repaid NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(repaid>=0 AND repaid<=principal), request_date DATE NOT NULL, disbursed_on DATE, status TEXT NOT NULL DEFAULT 'Requested' CHECK(status IN ('Requested','Approved','Disbursed','Repaid','Rejected')), note TEXT NOT NULL DEFAULT '')`,
+  sql`ALTER TABLE finance_loans ADD COLUMN IF NOT EXISTS import_key TEXT UNIQUE`,
+  sql`CREATE TABLE IF NOT EXISTS finance_loan_repayments(id BIGSERIAL PRIMARY KEY,loan_id BIGINT NOT NULL REFERENCES finance_loans(id),amount NUMERIC(14,2) NOT NULL CHECK(amount>0),received_on DATE NOT NULL,note TEXT DEFAULT '')`,
+  sql`CREATE TABLE IF NOT EXISTS finance_receipts(id BIGSERIAL PRIMARY KEY,invoice_id BIGINT NOT NULL REFERENCES invoices(id),amount NUMERIC(14,2) NOT NULL CHECK(amount>0),received_on DATE NOT NULL,method TEXT NOT NULL,reference TEXT DEFAULT '',created_at TIMESTAMPTZ DEFAULT NOW())`,
+  sql`CREATE TABLE IF NOT EXISTS finance_expenses(id BIGSERIAL PRIMARY KEY,category TEXT NOT NULL,description TEXT NOT NULL,amount NUMERIC(14,2) NOT NULL CHECK(amount>0),spent_on DATE NOT NULL,reference TEXT DEFAULT '',created_at TIMESTAMPTZ DEFAULT NOW())`,
+  sql`CREATE TABLE IF NOT EXISTS finance_sales(id BIGSERIAL PRIMARY KEY,client TEXT NOT NULL,description TEXT NOT NULL,amount NUMERIC(14,2) NOT NULL CHECK(amount>=0),stage TEXT NOT NULL CHECK(stage IN ('Lead','Proposal','Won','Lost')), expected_on DATE,note TEXT DEFAULT '')`,
+  sql`CREATE TABLE IF NOT EXISTS finance_recurring(id BIGSERIAL PRIMARY KEY,source_invoice_id BIGINT NOT NULL UNIQUE REFERENCES invoices(id),label TEXT NOT NULL,active BOOLEAN NOT NULL DEFAULT FALSE,start_month TEXT NOT NULL,day INTEGER NOT NULL DEFAULT 31 CHECK(day BETWEEN 1 AND 31),created_at TIMESTAMPTZ DEFAULT NOW())`,
+  sql`CREATE TABLE IF NOT EXISTS finance_commissions(id BIGSERIAL PRIMARY KEY,invoice_id BIGINT NOT NULL REFERENCES invoices(id),recipient TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('Fixed','Percent')),rate NUMERIC(14,2) NOT NULL CHECK(rate>0),basis TEXT NOT NULL CHECK(basis IN ('Invoiced','Collected')),amount NUMERIC(14,2) NOT NULL CHECK(amount>0),paid NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(paid>=0 AND paid<=amount),created_on DATE NOT NULL,note TEXT NOT NULL DEFAULT '',UNIQUE(invoice_id,recipient))`,
+  sql`CREATE TABLE IF NOT EXISTS finance_commission_payments(id BIGSERIAL PRIMARY KEY,commission_id BIGINT NOT NULL REFERENCES finance_commissions(id),amount NUMERIC(14,2) NOT NULL CHECK(amount>0),paid_on DATE NOT NULL,reference TEXT DEFAULT '')`,
+  sql`CREATE TABLE IF NOT EXISTS finance_schema_v2(id INTEGER PRIMARY KEY)`]);
  })().catch(e=>{schema=null;throw e});return schema;
 }
 export async function generatePayroll(period:string){

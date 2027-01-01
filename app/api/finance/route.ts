@@ -7,7 +7,7 @@ const bad=(msg:string,status=400)=>NextResponse.json({error:msg},{status});
 export async function GET(req:Request){
  const denied=await requireAuth(req);if(denied)return denied;
  try{await financeSchema();const sql=getSql();const period=month(new URL(req.url).searchParams.get("period")||pkDate().slice(0,7));
- const [employees,payroll,loans,repayments,receipts,expenses,sales,recurring,invoices,summary]=await Promise.all([
+ const [employees,payroll,loans,repayments,receipts,expenses,sales,recurring,invoices,commissions,commissionPayments,summary]=await Promise.all([
  sql`SELECT * FROM finance_employees ORDER BY active DESC,name`,
  sql`SELECT p.*,e.name,e.designation,(p.basic+p.bonus-p.deduction) net FROM finance_payroll p JOIN finance_employees e ON e.id=p.employee_id WHERE p.period=${period} ORDER BY e.name`,
  sql`SELECT l.*,l.principal-l.repaid balance FROM finance_loans l ORDER BY id DESC`,
@@ -17,6 +17,10 @@ export async function GET(req:Request){
  sql`SELECT * FROM finance_sales ORDER BY id DESC`,
  sql`SELECT r.*,i.invoice_number,i.client_snapshot->>'company_name' client,i.total FROM finance_recurring r JOIN invoices i ON i.id=r.source_invoice_id ORDER BY r.id DESC`,
  sql`SELECT id,invoice_number,client_snapshot->>'company_name' client,total,paid_amount,status,issue_date,due_date,review_note,source_key,billing_period FROM invoices ORDER BY issue_date DESC,id DESC LIMIT 1000`,
+ sql`SELECT c.*,i.invoice_number,i.client_snapshot->>'company_name' client,i.total,i.paid_amount,i.status invoice_status,
+ CASE WHEN i.status IN ('Draft','Cancelled','Review') THEN 0 WHEN c.basis='Invoiced' THEN c.amount WHEN i.total>0 THEN ROUND(c.amount*LEAST(i.paid_amount/i.total,1),2) ELSE 0 END eligible
+ FROM finance_commissions c JOIN invoices i ON i.id=c.invoice_id ORDER BY c.id DESC`,
+ sql`SELECT p.*,c.recipient,i.invoice_number FROM finance_commission_payments p JOIN finance_commissions c ON c.id=p.commission_id JOIN invoices i ON i.id=c.invoice_id WHERE to_char(p.paid_on,'YYYY-MM')=${period} ORDER BY p.paid_on DESC,p.id DESC`,
  sql`SELECT (SELECT coalesce(sum(total),0) FROM invoices WHERE to_char(issue_date,'YYYY-MM')=${period} AND status NOT IN ('Draft','Cancelled','Review')) billed,
  (SELECT coalesce(sum(amount),0) FROM finance_receipts WHERE to_char(received_on,'YYYY-MM')=${period}) received,
  (SELECT coalesce(sum(total-paid_amount),0) FROM invoices WHERE status IN ('Sent','Overdue','Partially Paid')) receivable,
@@ -25,8 +29,9 @@ export async function GET(req:Request){
  (SELECT coalesce(sum(basic+bonus-deduction),0) FROM finance_payroll WHERE to_char(paid_on,'YYYY-MM')=${period} AND status='Paid') salary_paid,
  (SELECT coalesce(sum(principal),0) FROM finance_loans WHERE to_char(disbursed_on,'YYYY-MM')=${period}) loan_out,
  (SELECT coalesce(sum(amount),0) FROM finance_loan_repayments WHERE to_char(received_on,'YYYY-MM')=${period}) loan_in,
- (SELECT coalesce(sum(principal-repaid),0) FROM finance_loans WHERE status='Disbursed') loan_balance`
- ]);return NextResponse.json({employees,payroll,loans,repayments,receipts,expenses,sales,recurring,invoices,summary:summary[0],period,scheduled:Boolean(process.env.CRON_SECRET)});
+ (SELECT coalesce(sum(principal-repaid),0) FROM finance_loans WHERE status='Disbursed') loan_balance,
+ (SELECT coalesce(sum(amount),0) FROM finance_commission_payments WHERE to_char(paid_on,'YYYY-MM')=${period}) commission_paid`
+ ]);return NextResponse.json({employees,payroll,loans,repayments,receipts,expenses,sales,recurring,invoices,commissions,commissionPayments,summary:summary[0],period,scheduled:Boolean(process.env.CRON_SECRET)});
  }catch(e){console.error("[finance read]",e);return bad("Unable to load finance workspace.",500);}
 }
 export async function POST(req:Request){
@@ -45,6 +50,8 @@ export async function POST(req:Request){
  case "loan_repay":{const amount=money(b.amount);rows=await sql`WITH updated AS (UPDATE finance_loans SET repaid=repaid+${amount},status=CASE WHEN repaid+${amount}=principal THEN 'Repaid' ELSE 'Disbursed' END WHERE id=${id(b.id)} AND status='Disbursed' AND repaid+${amount}<=principal RETURNING id) INSERT INTO finance_loan_repayments(loan_id,amount,received_on,note) SELECT id,${amount},${date(b.received_on)}::date,${string(b.note,500,false)} FROM updated RETURNING id`;break;}
  case "sale":{const stage=string(b.stage,20);if(!["Lead","Proposal","Won","Lost"].includes(stage))throw Error("Invalid sales stage.");rows=await sql`INSERT INTO finance_sales(client,description,amount,stage,expected_on,note) VALUES(${string(b.client,200)},${string(b.description,500)},${money(b.amount,true)},${stage},${b.expected_on?date(b.expected_on):null}::date,${string(b.note,500,false)}) RETURNING id`;break;}
  case "sale_stage":{const stage=string(b.stage,20);if(!["Lead","Proposal","Won","Lost"].includes(stage))throw Error("Invalid stage.");rows=await sql`UPDATE finance_sales SET stage=${stage} WHERE id=${id(b.id)} RETURNING id`;break;}
+ case "commission":{const kind=string(b.kind,10),basis=string(b.basis,10),rate=money(b.rate);if(!["Fixed","Percent"].includes(kind)||!["Invoiced","Collected"].includes(basis)||kind==="Percent"&&rate>100)throw Error("Enter a valid commission rate or amount.");rows=await sql`INSERT INTO finance_commissions(invoice_id,recipient,kind,rate,basis,amount,created_on,note) SELECT id,${string(b.recipient,200)},${kind},${rate},${basis},CASE WHEN ${kind}='Percent' THEN ROUND(total*${rate}/100,2) ELSE ${rate} END,${date(b.created_on||pkDate())}::date,${string(b.note,500,false)} FROM invoices WHERE id=${id(b.invoice_id)} AND total>0 AND status NOT IN ('Cancelled','Review') ON CONFLICT(invoice_id,recipient) DO NOTHING RETURNING id`;break;}
+ case "commission_pay":{const amount=money(b.amount);rows=await sql`WITH updated AS (UPDATE finance_commissions c SET paid=c.paid+${amount} FROM invoices i WHERE c.invoice_id=i.id AND c.id=${id(b.id)} AND i.status NOT IN ('Draft','Cancelled','Review') AND c.paid+${amount}<=CASE WHEN c.basis='Invoiced' THEN c.amount WHEN i.total>0 THEN ROUND(c.amount*LEAST(i.paid_amount/i.total,1),2) ELSE 0 END RETURNING c.id) INSERT INTO finance_commission_payments(commission_id,amount,paid_on,reference) SELECT id,${amount},${date(b.paid_on)}::date,${string(b.reference,200,false)} FROM updated RETURNING id`;break;}
  case "recurring":{const day=Number(b.day);if(!Number.isInteger(day)||day<1||day>31)throw Error("Choose billing day 1–31.");rows=await sql`INSERT INTO finance_recurring(source_invoice_id,label,active,start_month,day) SELECT id,${string(b.label,160)},${b.active===true},${month(b.start_month)},${day} FROM invoices WHERE id=${id(b.source_invoice_id)} AND status NOT IN ('Cancelled','Review','Draft') ON CONFLICT(source_invoice_id) DO UPDATE SET label=EXCLUDED.label,active=EXCLUDED.active,start_month=EXCLUDED.start_month,day=EXCLUDED.day RETURNING id`;break;}
  case "recurring_toggle":rows=await sql`UPDATE finance_recurring SET active=${b.active===true} WHERE id=${id(b.id)} RETURNING id`;break;
  case "recurring_generate":return NextResponse.json({count:(await generateRecurring(month(b.period))).length});
