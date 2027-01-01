@@ -15,8 +15,12 @@ export async function PATCH(
     if (!allowed.includes(b.status))
       return NextResponse.json({ error: "Invalid status" }, { status: 400 });
     await financeSchema();
+    if(b.approve_review===true){
+      const checked=await getSql()`UPDATE invoices SET status='Imported',updated_at=NOW() WHERE id=${id} AND status='Review' AND paid_amount=0 RETURNING *`;
+      return checked.length?NextResponse.json(checked[0]):NextResponse.json({error:"This invoice is no longer awaiting review."},{status:409});
+    }
     const r =
-      await getSql()`UPDATE invoices SET status=${b.status},updated_at=NOW() WHERE id=${id} AND paid_amount=0 RETURNING *`;
+      await getSql()`UPDATE invoices SET status=${b.status},updated_at=NOW() WHERE id=${id} AND paid_amount=0 AND (status<>'Review' OR ${b.status}='Cancelled' OR ${b.status}='Review') RETURNING *`;
     const row = first(r);
     return row
       ? NextResponse.json(row)
@@ -29,3 +33,4 @@ export async function PATCH(
     );
   }
 }
+

@@ -40,6 +40,8 @@ export async function POST(req:Request){
  switch(b.action){
  case "employee":{const name=string(b.name),designation=string(b.designation,150,false),salary=money(b.salary,true),joined=b.joined?date(b.joined):null;
  rows=b.id?await sql`UPDATE finance_employees SET name=${name},designation=${designation},salary=${salary},joined=${joined}::date,active=${b.active!==false},note=${string(b.note,1000,false)} WHERE id=${id(b.id)} RETURNING id`:await sql`INSERT INTO finance_employees(name,designation,salary,joined,note) VALUES(${name},${designation},${salary},${joined}::date,${string(b.note,1000,false)}) RETURNING id`;break;}
+ case "employee_status":{if(typeof b.active!=="boolean")throw Error("Choose employee status.");rows=await sql`UPDATE finance_employees SET active=${b.active} WHERE id=${id(b.id)} RETURNING id`;break;}
+ case "payroll_remove":rows=await sql`DELETE FROM finance_payroll WHERE id=${id(b.id)} AND status='Draft' RETURNING id`;break;
  case "payroll_generate":return NextResponse.json({count:(await generatePayroll(month(b.period))).length});
  case "payroll_adjust":{const bonus=money(b.bonus,true),deduction=money(b.deduction,true);rows=await sql`UPDATE finance_payroll SET bonus=${bonus},deduction=${deduction},note=${string(b.note,1000,false)} WHERE id=${id(b.id)} AND status='Draft' AND basic+${bonus}>=${deduction} RETURNING id`;break;}
  case "payroll_paid":rows=await sql`UPDATE finance_payroll SET status='Paid',paid_on=${date(b.paid_on||pkDate())}::date WHERE id=${id(b.id)} AND status='Draft' RETURNING id`;break;
@@ -62,3 +64,4 @@ export async function POST(req:Request){
  return NextResponse.json({ok:true,id:rows[0].id});
  }catch(e){console.error("[finance write]",e);return bad(e instanceof Error&&/Enter|Select|valid|Choose|Required|does not exist/.test(e.message)?e.message:"Unable to save record. Check the entered details.");}
 }
+

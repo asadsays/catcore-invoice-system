@@ -30,6 +30,9 @@ import {
   ArrowDownLeft,
   Download,
   MoreHorizontal,
+  AlertCircle,
+  CheckSquare,
+  LogOut,
 } from "lucide-react";
 
 type Client = {
@@ -72,6 +75,8 @@ type Invoice = {
   delivery: number | string;
   total: number | string;
   paid_amount?: number | string;
+  review_note?: string;
+  email_status?: string;
   notes: string;
   created_at: string;
 };
@@ -137,6 +142,7 @@ export default function InvoiceApp() {
     [approvalError,setApprovalError]=useState(""),
     [editingClient,setEditingClient]=useState<Client|null>(null),
     [command, setCommand] = useState("");
+  const [emailInvoice,setEmailInvoice]=useState<Invoice|null>(null),[reviewInvoice,setReviewInvoice]=useState<Invoice|null>(null),[reviewBusy,setReviewBusy]=useState(false);
   const [notice, setNotice] = useState(""),
     [health, setHealth] = useState({
       database: false,
@@ -149,6 +155,7 @@ export default function InvoiceApp() {
     try {
       const r = await fetch("/api/dashboard", { cache: "no-store" });
       const j = await r.json();
+      if(r.status===401)throw new Error("Your session expired. Sign in again to continue.");
       if (!r.ok) throw new Error(j.error || "Unable to load");
       setData(j);
       const h = await fetch("/api/health", { cache: "no-store" }).then((x) =>
@@ -334,32 +341,28 @@ export default function InvoiceApp() {
       setNotice(e instanceof Error ? e.message : "Unable to open WhatsApp");
     }
   };
-  const email = async (inv: Invoice) => {
-    setBusy(true);
-    try {
-      const r = await fetch(`/api/invoices/${inv.id}/email`, {
-        method: "POST",
-      });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error);
-      setNotice("Invoice email sent.");
-      await load();
-    } catch (e) {
-      setNotice(e instanceof Error ? e.message : "Unable to send email");
-    } finally {
-      setBusy(false);
-    }
+  const email=(inv:Invoice)=>{if(inv.status==="Review"){setReviewInvoice(inv);return;}if(inv.status==="Cancelled"){setNotice("This invoice has been cancelled.");return;}setEmailInvoice(inv);};
+  const approveReview=async(approve:boolean)=>{
+    if(!reviewInvoice||reviewBusy)return;
+    setReviewBusy(true);
+    try{
+      const r=await fetch(`/api/invoices/${reviewInvoice.id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(approve?{status:"Imported",approve_review:true}:{status:"Cancelled"})});
+      const j=await r.json();if(!r.ok)throw Error(j.error||"Unable to update invoice.");
+      setReviewInvoice(null);setNotice(approve?"Invoice checked. You can now email it or record an actual payment.":"Invoice cancelled. No payment or email recorded.");await load(true);
+    }catch(e){setNotice(e instanceof Error?e.message:"Unable to update invoice.");}finally{setReviewBusy(false);}
   };
+  const signOut=async()=>{await fetch("/api/auth/logout",{method:"POST"});window.location.replace("/login");};
   const openFinance=(section="Summary",invoiceId="")=>{setFinanceStart(section);setPaymentInvoice(invoiceId);setFinanceKey(k=>k+1);setView("Finance");};
   const recordPayment=(inv:Invoice)=>{openFinance("Receipts",String(inv.id));};
   const status = async (inv: Invoice, value: string) => {
+    if(inv.status==="Review"&&value!=="Cancelled"){setReviewInvoice(inv);return;}
     if(value==="Paid"||value==="Partially Paid"){recordPayment(inv);return;}
     const response=await fetch(`/api/invoices/${inv.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: value }),
     });
-    if(!response.ok){setNotice("Unable to change status. Invoices with recorded payments must be reconciled.");return;}
+    if(!response.ok){setNotice("Unable to change status. This invoice may already have a payment recorded.");return;}
     await load();
   };
   const nav = [
@@ -424,9 +427,9 @@ export default function InvoiceApp() {
         ) : error ? (
           <div className="state error">
             <Database />
-            <b>Database connection needs attention</b>
+            <b>{error.includes("session expired")?"Sign in again":"Could not load your workspace"}</b>
             <span>{error}</span>
-            <button onClick={()=>void load()}>Try again</button>
+            {error.includes("session expired")?<a href="/login" className="primary">Sign in</a>:<button onClick={()=>void load()}>Try again</button>}
           </div>
         ) : data ? (
           <>
@@ -452,6 +455,7 @@ export default function InvoiceApp() {
                 email={email}
                 status={status}
                 recordPayment={recordPayment}
+                review={setReviewInvoice}
               />
             ) : null}
             {view === "Clients" ? (
@@ -473,11 +477,14 @@ export default function InvoiceApp() {
               <>
                 <SettingsView health={health} />
                 <PaymentSettings />
+                <button className="fin-secondary" onClick={signOut}><LogOut size={16}/> Sign out</button>
               </>
             ) : null}
           </>
         ) : null}
       </main>
+      {emailInvoice && data ? <EmailComposer key={emailInvoice.id} invoice={emailInvoice} invoices={data.invoices} client={data.clients.find(c=>String(c.id)===String(emailInvoice.client_id))||emailInvoice.client_snapshot} connected={health.email&&health.sender} close={()=>setEmailInvoice(null)} onSent={async(message)=>{setEmailInvoice(null);setNotice(message);await load(true);}}/>:null}
+      {reviewInvoice ? <div className="overlay"><section className="modal small review-modal" role="dialog" aria-modal="true" aria-label="Check invoice"><button className="close" aria-label="Close" onClick={()=>setReviewInvoice(null)} disabled={reviewBusy}><X/></button><h2>Check invoice</h2><p>{reviewInvoice.invoice_number} · {reviewInvoice.client_snapshot.company_name}</p><div className="review-reason"><AlertCircle size={20}/><div><strong>Why this invoice needs checking</strong><p>{reviewInvoice.review_note||"The imported record was flagged for review. Confirm the invoice details before issuing it."}</p></div></div><div className="review-amount"><span>Invoice amount</span><strong>{money(reviewInvoice.total)}</strong></div><ul className="review-lines">{reviewInvoice.line_items.map((x,i)=><li key={i}>{x.description}<span>{money(x.amount??x.quantity*x.rate)}</span></li>)}</ul><p>Only approve if these details are correct and this is not a duplicate. Approval does not record payment or send an email.</p><footer><button onClick={()=>setReviewInvoice(null)} disabled={reviewBusy}>Keep for review</button><button onClick={()=>{if(confirm("Cancel this invoice? The record will stay in history."))void approveReview(false);}} disabled={reviewBusy}>Cancel invoice</button><button className="primary" onClick={()=>void approveReview(true)} disabled={reviewBusy}>Approve invoice</button></footer></section></div>:null}
       {dialog === "invoice" ? (
         <InvoiceEditor
           draft={draft}
@@ -626,6 +633,50 @@ function Recent({
     </>
   );
 }
+function EmailComposer({invoice,invoices,client,connected,close,onSent}:{invoice:Invoice;invoices:Invoice[];client:Client;connected:boolean;close:()=>void;onSent:(message:string)=>Promise<void>}){
+ const group=invoices.filter(i=>String(i.client_id)===String(invoice.client_id)&&String(i.issue_date).slice(0,7)===String(invoice.issue_date).slice(0,7)&&!["Cancelled","Review"].includes(i.status)).sort((a,b)=>a.invoice_number.localeCompare(b.invoice_number));
+ const make=(ids:string[])=>{
+   const selected=group.filter(i=>ids.includes(String(i.id))),total=selected.reduce((n,i)=>n+Number(i.total),0);
+   const multi=selected.length>1;
+   return {subject:"Catcore Solutions | "+(multi?"Invoices — "+client.company_name:invoice.invoice_number),body:`Dear ${client.contact_name||"Client"},
+
+Please find attached ${multi?"the following invoices":"your invoice"} from Catcore Solutions:
+
+${selected.map(i=>i.invoice_number+" — "+i.line_items.map(l=>l.description).join(", ")+" — "+money(i.total)).join("\n")}
+
+Total invoice amount: ${money(total)}.
+
+If you have any questions, please reply to this email.
+
+Best regards,
+Catcore Solutions
+info@catcoresolutions.com`};
+ };
+ const [selected,setSelected]=useState<string[]>([String(invoice.id)]),[to,setTo]=useState(client.email||""),[subject,setSubject]=useState(()=>make([String(invoice.id)]).subject),[body,setBody]=useState(()=>make([String(invoice.id)]).body),[sending,setSending]=useState(false),[error,setError]=useState(""),[saveTo,setSaveTo]=useState(false);
+ const setAttachments=(ids:string[])=>{setSelected(ids);const m=make(ids);setSubject(m.subject);setBody(m.body);};
+ const send=async(e:React.FormEvent)=>{e.preventDefault();if(sending||!selected.length||!connected)return;setSending(true);setError("");try{
+  const r=await fetch("/api/invoices/email",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({invoice_ids:selected,to,subject,body})});
+  const j=await r.json();if(!r.ok||!j.sent)throw Error(j.error||"No send confirmation was received.");
+  let message=j.message||("Email accepted for delivery with "+j.count+" invoice"+(j.count===1?"":"s")+".");
+  if(saveTo&&client.id){try{const cr=await fetch("/api/clients",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({...client,email:to})});if(!cr.ok)message+=" Recipient could not be saved to the client profile.";}catch{message+=" Recipient could not be saved to the client profile."}}
+  await onSent(message);
+ }catch(e){setError(e instanceof Error?e.message:"Unable to send email.");}finally{setSending(false);}};
+ return <div className="overlay"><form className="modal mail-modal" role="dialog" aria-modal="true" aria-label="Email preview" onSubmit={send}>
+ <button type="button" className="close" aria-label="Close email preview" onClick={close} disabled={sending}><X/></button><h2>Send invoice email</h2><p>Review and edit before sending. Nothing is sent until you click Send email.</p>
+ {!connected&&<div className="form-error">Email is not configured. Check Settings and Resend.</div>}
+ <div className="mail-meta"><span>From</span><strong>Catcore Solutions &lt;billing@send.catcoresolutions.com&gt;</strong><span>Reply to</span><strong>info@catcoresolutions.com</strong></div>
+ <label>Recipient email<input type="email" placeholder="Enter client email address" required value={to} onChange={e=>setTo(e.target.value)}/></label>
+ {!client.email&&<small className="mail-hint">No email is saved for this client yet. Enter their correct billing email.</small>}
+ <label className="mail-check"><input type="checkbox" checked={saveTo} onChange={e=>setSaveTo(e.target.checked)}/> Save this recipient to the client profile</label>
+ <section className="mail-attachments"><div className="fin-head"><h3>PDF attachments ({selected.length})</h3>{group.length>1&&<button type="button" className="fin-secondary" onClick={()=>setAttachments(group.map(i=>String(i.id)))}>Select all {group.length} invoices this month</button>}</div>
+ {group.map(i=><label className="mail-check attachment" key={i.id}><input type="checkbox" checked={selected.includes(String(i.id))} onChange={e=>setAttachments(e.target.checked?[...selected,String(i.id)]:selected.filter(x=>x!==String(i.id)))}/><span><strong>{i.invoice_number}</strong><small>{i.line_items.map(l=>l.description).join(", ")}</small></span><b>{money(i.total)}</b></label>)}
+ <p>Only checked invoices will be attached. Other months are not included.</p></section>
+ <label>Subject<input required maxLength={250} value={subject} onChange={e=>setSubject(e.target.value)}/></label>
+ <label>Email body<textarea required rows={10} maxLength={12000} value={body} onChange={e=>setBody(e.target.value)}/></label>
+ {error&&<div className="form-error" role="alert">{error}</div>}
+ <footer><button type="button" onClick={close} disabled={sending}>Cancel</button><button className="primary" type="submit" disabled={sending||!connected||!selected.length||!to.trim()||!subject.trim()||!body.trim()}><Mail size={17}/>{sending?"Sending…":"Send email"}</button></footer>
+ </form></div>;
+}
 function Invoices({
   invoices,
   duplicate,
@@ -636,6 +687,7 @@ function Invoices({
   email,
   status,
   recordPayment,
+  review,
 }: any) {
   const [query,setQuery]=useState(""),[filter,setFilter]=useState("All");
   const filtered=invoices.filter((i:Invoice)=>(filter==="All"||i.status===filter)&&[i.invoice_number,i.client_snapshot.company_name,...i.line_items.map(x=>x.description)].join(" ").toLowerCase().includes(query.toLowerCase()));
@@ -644,10 +696,10 @@ function Invoices({
       <div className="toolbar">
         <h2>All invoices</h2><span>{filtered.length} / {invoices.length} records</span>
       </div>
-      <div className="fin-filter"><input aria-label="Search invoices" placeholder="Search invoice, client or service" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="Invoice status filter" value={filter} onChange={e=>setFilter(e.target.value)}>{["All","Draft","Sent","Paid","Partially Paid","Overdue","Imported","Review","Cancelled"].map(s=><option key={s} value={s}>{s==="Imported"?"Payment unconfirmed":s}</option>)}</select></div>
+      <div className="fin-filter"><input aria-label="Search invoices" placeholder="Search invoice, client or service" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="Invoice status filter" value={filter} onChange={e=>setFilter(e.target.value)}>{["All","Draft","Sent","Paid","Partially Paid","Overdue","Imported","Review","Cancelled"].map(s=><option key={s} value={s}>{s==="Imported"?"Payment not recorded":s==="Review"?"Needs invoice check":s}</option>)}</select></div>
       <InvoiceTable
         invoices={filtered}
-        actions={{ duplicate, pdf, webView, copyLink, whatsapp, email, status, recordPayment }}
+        actions={{ duplicate, pdf, webView, copyLink, whatsapp, email, status, recordPayment, review }}
       />
     </section>
   );
@@ -679,20 +731,21 @@ function InvoiceTable({
             </span>
             <span>{String(inv.issue_date).slice(0, 10)}</span>
             <strong>{money(inv.total)}</strong>
-            <em className={inv.status.toLowerCase()}>{inv.status==="Imported"?"Payment unconfirmed":inv.status}</em>
+            <div className="invoice-state"><em className={inv.status.toLowerCase()}>{inv.status==="Imported"?"Payment not recorded":inv.status==="Review"?"Needs invoice check":inv.status}</em>{inv.email_status==="Sent"&&<small>Email sent</small>}</div>
             {actions ? (
               <div className="row-actions">
                 {["Imported","Sent","Overdue","Partially Paid"].includes(inv.status)&&Number(inv.total)>Number(inv.paid_amount||0)&&<button className="action-payment" title="Record client payment" onClick={()=>actions.recordPayment(inv)}><ArrowDownLeft/><span>Record payment</span></button>}
+                {inv.status==="Review"&&<button className="action-review" onClick={()=>actions.review(inv)}><AlertCircle/><span>Check invoice</span></button>}
                 {inv.status==="Draft"&&<button className="action-payment" title="Mark as sent only after issuing" onClick={()=>{if(confirm("Mark this invoice as issued? No email will be sent."))actions.status(inv,"Sent");}}><CircleCheck/><span>Mark sent</span></button>}
                 <button className="action-main" title="Download invoice PDF" onClick={()=>actions.pdf(inv)}><Download/><span>PDF</span></button>
+                {!(["Review","Cancelled"].includes(inv.status))&&<button className="action-email" title="Preview and send invoice email" onClick={()=>actions.email(inv)}><Mail/><span>Email</span></button>}
                 <details className="invoice-more"><summary aria-label="More invoice actions"><MoreHorizontal size={18}/><span>More</span></summary><div className="invoice-more-list">
                   <button title="Open web view" onClick={()=>actions.webView(inv)}><ExternalLink/><span>Web view</span></button>
-                  <button title="Send invoice by email" onClick={()=>actions.email(inv)}><Mail/><span>Email</span></button>
                   <button title="Open WhatsApp" onClick={()=>actions.whatsapp(inv)}><MessageCircle/><span>WhatsApp</span></button>
                   <button title="Copy client web link" onClick={()=>actions.copyLink(inv)}><Link2/><span>Copy link</span></button>
                   <button title="Duplicate" onClick={()=>actions.duplicate(inv)}><Copy/><span>Duplicate</span></button>
                   <button title="Revoke online link" onClick={async()=>{if(!confirm("Disable this invoice link and its QR code?"))return;const r=await fetch(`/api/invoices/${inv.id}/share`,{method:"DELETE"});alert(r.ok?"Online link revoked.":"Unable to revoke link.");}}><X/><span>Revoke link</span></button>
-                  <label>Change status<select aria-label={"Change status for "+inv.invoice_number} value={inv.status} onChange={e=>actions.status(inv,e.target.value)}>{["Draft","Sent","Paid","Partially Paid","Imported","Review","Overdue","Cancelled"].map(s=><option key={s} value={s}>{s==="Imported"?"Payment unconfirmed":s}</option>)}</select></label>
+                  {inv.status!=="Review"&&<label>Change status<select aria-label={"Change status for "+inv.invoice_number} value={inv.status} onChange={e=>actions.status(inv,e.target.value)}>{["Draft","Sent","Paid","Partially Paid","Imported","Review","Overdue","Cancelled"].map(s=><option key={s} value={s}>{s==="Imported"?"Payment not recorded":s==="Review"?"Needs invoice check":s}</option>)}</select></label>}
                 </div></details>
               </div>
             ) : null}
@@ -769,6 +822,8 @@ function Services({ services, add, openInvoice }: any) {
   );
 }
 function SettingsView({ health }: { health: any }) {
+  const [testing,setTesting]=useState(false),[testMessage,setTestMessage]=useState(""),[testError,setTestError]=useState(false);
+  const testMail=async()=>{if(testing)return;setTesting(true);setTestMessage("");setTestError(false);try{const r=await fetch("/api/invoices/email",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({test:true})}),j=await r.json();if(!r.ok||!j.sent)throw Error(j.error||"Test failed.");setTestMessage(j.message);}catch(e){setTestError(true);setTestMessage(e instanceof Error?e.message:"Test failed.");}finally{setTesting(false);}};
   return (
     <div className="settings-grid">
       <h2>Connections</h2>
@@ -792,6 +847,8 @@ function SettingsView({ health }: { health: any }) {
           {health.email && health.sender ? "Ready" : "Configuration required"}
         </em>
       </div>
+      <button className="fin-secondary" onClick={testMail} disabled={testing||!(health.email&&health.sender)}><Mail size={16}/>{testing?"Sending test…":"Send test email to info@catcoresolutions.com"}</button>
+      {testMessage&&<p role={testError?"alert":"status"} className={testError?"form-error":"fin-notice"}>{testMessage}</p>}
       <div>
         <MessageCircle />
         <span>
@@ -1258,3 +1315,4 @@ function SmallForm({ title, close, save, busy, error, children }: any) {
     </div>
   );
 }
+
