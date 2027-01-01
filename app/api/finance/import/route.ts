@@ -7,6 +7,14 @@ export async function POST(req:Request){
  const denied=await requireAuth(req);if(denied)return denied;
  try{
   await financeSchema();const body=await req.json(),sql=getSql();
+  if(body.action==="commission_opening"){
+   if(!Array.isArray(body.commissions)||body.commissions.length>100)throw Error("Invalid commission records.");
+   const entries=body.commissions.map((c:any)=>({n:Number(c.legacy_number),recipient:string(c.recipient,200),kind:string(c.kind,10),rate:money(c.rate),note:string(c.note,500,false)}));
+   if(entries.some((e:any)=>!Number.isInteger(e.n)||!["Fixed","Percent"].includes(e.kind)||e.kind==="Percent"&&e.rate>100))throw Error("Invalid commission fields.");
+   const ops=entries.map((e:any)=>sql`INSERT INTO finance_commissions(invoice_id,recipient,kind,rate,basis,amount,created_on,note,repeat_on_recurring) SELECT id,${e.recipient},${e.kind},${e.rate},'Collected',CASE WHEN ${e.kind}='Percent' THEN ROUND(total*${e.rate}/100,2) ELSE ${e.rate} END,issue_date,${e.note},true FROM invoices WHERE source_key=${"sheet:"+e.n} AND status NOT IN ('Cancelled','Review') ON CONFLICT(invoice_id,recipient) DO NOTHING RETURNING id`);
+   const rows=ops.length?await sql.transaction(ops):[],imported=rows.reduce((n,r)=>n+r.length,0);
+   return NextResponse.json({imported,skipped:ops.length-imported,errors:[]});
+  }
   if(body.action==="templates"){
    if(!Array.isArray(body.templates)||body.templates.length>50)throw Error("Invalid recurring templates.");
    const templates=body.templates.map((t:any)=>({n:Number(t.legacy_number),label:string(t.label,160),start:month(t.start_month),day:Number(t.day),active:t.active===true}));
@@ -51,19 +59,18 @@ export async function POST(req:Request){
    if(Math.abs(lines.reduce((s:number,x:any)=>s+x.amount,0)-subtotal)>0.011||Math.abs(subtotal+tax_amount+delivery-discount-total)>0.011)review=review||"Source values need reconciliation; original amounts preserved.";
    return {n,snapshot,lines,subtotal,tax_amount,discount,delivery,total,tax_rate:money(b.tax_rate,true),issue:date(b.issue_date),notes:string(b.notes,3000,false),review};
   });
-  const outcomes=[];
-  for(const r of records.sort((a:any,b:any)=>b.issue.localeCompare(a.issue)||b.n-a.n)){
-   try{
+  records.sort((a:any,b:any)=>b.issue.localeCompare(a.issue)||b.n-a.n);
+  const ops=records.map((r:any)=>{
     const key="sheet:"+r.n,name=r.snapshot.company_name;
-    const rows=await sql`WITH existing AS (SELECT * FROM clients WHERE lower(regexp_replace(company_name,'[^a-zA-Z0-9]','','g'))=lower(regexp_replace(${name},'[^a-zA-Z0-9]','','g')) ORDER BY id LIMIT 1),
+    return sql`WITH existing AS (SELECT * FROM clients WHERE lower(regexp_replace(company_name,'[^a-zA-Z0-9]','','g'))=lower(regexp_replace(${name},'[^a-zA-Z0-9]','','g')) ORDER BY id LIMIT 1),
     fresh AS (INSERT INTO clients(contact_name,company_name,address,ntn) SELECT ${r.snapshot.contact_name},${name},${r.snapshot.address},${r.snapshot.ntn} WHERE NOT EXISTS(SELECT 1 FROM existing) RETURNING *),
     enriched AS (UPDATE clients SET address=CASE WHEN coalesce(clients.address,'')='' THEN ${r.snapshot.address} ELSE clients.address END,ntn=CASE WHEN coalesce(clients.ntn,'')='' THEN ${r.snapshot.ntn} ELSE clients.ntn END WHERE id IN(SELECT id FROM existing) RETURNING clients.*),
     chosen AS (SELECT * FROM enriched UNION ALL SELECT * FROM fresh)
     INSERT INTO invoices(invoice_number,legacy_number,source_key,client_id,client_snapshot,issue_date,status,line_items,subtotal,tax_rate,tax_amount,discount,delivery,total,notes,review_note)
     SELECT ${"Catcore invoice "+r.n},${r.n},${key},id,${JSON.stringify(r.snapshot)}::jsonb || jsonb_build_object('id',id,'email',email,'phone',phone),${r.issue}::date,${r.review?"Review":"Imported"},${JSON.stringify(r.lines)}::jsonb,${r.subtotal},${r.tax_rate},${r.tax_amount},${r.discount},${r.delivery},${r.total},${r.notes},${r.review} FROM chosen ON CONFLICT(source_key) DO NOTHING RETURNING id`;
-    outcomes.push({number:r.n,imported:rows.length===1});
-   }catch(e){console.error("[finance import record]",r.n,e);outcomes.push({number:r.n,error:"Record could not be imported."});}
-  }
+  });
+  const results=await sql.transaction(ops);
+  const outcomes=results.map((rows,i)=>({number:records[i].n,imported:rows.length===1,error:undefined as string|undefined}));
   await sql`UPDATE finance_invoice_counter SET last_number=GREATEST(last_number,COALESCE((SELECT MAX(legacy_number) FROM invoices),0)) WHERE id=1`;
   return NextResponse.json({imported:outcomes.filter(x=>x.imported).length,skipped:outcomes.filter(x=>!x.imported&&!x.error).length,errors:outcomes.filter(x=>x.error),outcomes});
  }catch(e){console.error("[finance import]",e);return NextResponse.json({error:e instanceof Error&&/Invalid|Import|Required|Enter/.test(e.message)?e.message:"Import failed."},{status:400});}

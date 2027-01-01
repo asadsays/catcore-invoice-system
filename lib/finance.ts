@@ -11,7 +11,7 @@ export async function financeSchema(){
  if(schema)return schema;
  schema=(async()=>{
   const sql=getSql();
-  const existing=await sql`SELECT to_regclass('public.finance_schema_v2') marker,to_regclass('public.invoices') invoice_table`;
+  const existing=await sql`SELECT to_regclass('public.finance_schema_v3') marker,to_regclass('public.invoices') invoice_table`;
   if(existing[0]?.marker)return;
   if(!existing[0]?.invoice_table)await ensureSchema();
   await sql.transaction([
@@ -30,8 +30,9 @@ export async function financeSchema(){
   sql`CREATE TABLE IF NOT EXISTS finance_sales(id BIGSERIAL PRIMARY KEY,client TEXT NOT NULL,description TEXT NOT NULL,amount NUMERIC(14,2) NOT NULL CHECK(amount>=0),stage TEXT NOT NULL CHECK(stage IN ('Lead','Proposal','Won','Lost')), expected_on DATE,note TEXT DEFAULT '')`,
   sql`CREATE TABLE IF NOT EXISTS finance_recurring(id BIGSERIAL PRIMARY KEY,source_invoice_id BIGINT NOT NULL UNIQUE REFERENCES invoices(id),label TEXT NOT NULL,active BOOLEAN NOT NULL DEFAULT FALSE,start_month TEXT NOT NULL,day INTEGER NOT NULL DEFAULT 31 CHECK(day BETWEEN 1 AND 31),created_at TIMESTAMPTZ DEFAULT NOW())`,
   sql`CREATE TABLE IF NOT EXISTS finance_commissions(id BIGSERIAL PRIMARY KEY,invoice_id BIGINT NOT NULL REFERENCES invoices(id),recipient TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('Fixed','Percent')),rate NUMERIC(14,2) NOT NULL CHECK(rate>0),basis TEXT NOT NULL CHECK(basis IN ('Invoiced','Collected')),amount NUMERIC(14,2) NOT NULL CHECK(amount>0),paid NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(paid>=0 AND paid<=amount),created_on DATE NOT NULL,note TEXT NOT NULL DEFAULT '',UNIQUE(invoice_id,recipient))`,
+  sql`ALTER TABLE finance_commissions ADD COLUMN IF NOT EXISTS repeat_on_recurring BOOLEAN NOT NULL DEFAULT FALSE`,
   sql`CREATE TABLE IF NOT EXISTS finance_commission_payments(id BIGSERIAL PRIMARY KEY,commission_id BIGINT NOT NULL REFERENCES finance_commissions(id),amount NUMERIC(14,2) NOT NULL CHECK(amount>0),paid_on DATE NOT NULL,reference TEXT DEFAULT '')`,
-  sql`CREATE TABLE IF NOT EXISTS finance_schema_v2(id INTEGER PRIMARY KEY)`]);
+  sql`CREATE TABLE IF NOT EXISTS finance_schema_v3(id INTEGER PRIMARY KEY)`]);
  })().catch(e=>{schema=null;throw e});return schema;
 }
 export async function generatePayroll(period:string){
@@ -55,6 +56,10 @@ export async function generateRecurring(period:string, automatic=false){
   const rows=await sql`WITH allocated AS (UPDATE finance_invoice_counter SET last_number=last_number+1 WHERE id=1 AND NOT EXISTS(SELECT 1 FROM invoices WHERE recurring_key=${key}) RETURNING last_number)
   INSERT INTO invoices(invoice_number,legacy_number,client_id,client_snapshot,issue_date,due_date,status,line_items,subtotal,tax_rate,tax_amount,discount,delivery,total,notes,recurring_key,billing_period)
   SELECT 'Catcore invoice '||last_number,last_number,${r.client_id},${JSON.stringify(r.client_snapshot)}::jsonb,${issued}::date,${issued}::date+7,'Draft',${JSON.stringify(c.items)}::jsonb,${c.sub},${c.taxRate},${c.tax},${c.discount},${c.delivery},${c.total},${r.notes},${key},${period} FROM allocated ON CONFLICT(recurring_key) DO NOTHING RETURNING id`;
+  await sql`INSERT INTO finance_commissions(invoice_id,recipient,kind,rate,basis,amount,created_on,note,repeat_on_recurring)
+  SELECT new_i.id,c.recipient,c.kind,c.rate,c.basis,CASE WHEN c.kind='Percent' THEN ROUND(new_i.total*c.rate/100,2) ELSE c.rate END,${issued}::date,c.note,false
+  FROM finance_commissions c JOIN invoices new_i ON new_i.recurring_key=${key} WHERE c.invoice_id=${r.source_invoice_id} AND c.repeat_on_recurring=true AND new_i.total>0
+  ON CONFLICT(invoice_id,recipient) DO NOTHING`;
   out.push(...rows);
  }
  return out;
