@@ -75,6 +75,7 @@ type Invoice = {
   delivery: number | string;
   total: number | string;
   paid_amount?: number | string;
+  billing_period?: string;
   review_note?: string;
   email_status?: string;
   notes: string;
@@ -634,7 +635,17 @@ function Recent({
   );
 }
 function EmailComposer({invoice,invoices,client,connected,close,onSent}:{invoice:Invoice;invoices:Invoice[];client:Client;connected:boolean;close:()=>void;onSent:(message:string)=>Promise<void>}){
- const group=invoices.filter(i=>String(i.client_id)===String(invoice.client_id)&&String(i.issue_date).slice(0,7)===String(invoice.issue_date).slice(0,7)&&!["Cancelled","Review"].includes(i.status)).sort((a,b)=>a.invoice_number.localeCompare(b.invoice_number));
+ const billingMonth=(i:Invoice)=>{
+   if(i.billing_period&&/^\d{4}-\d{2}$/.test(i.billing_period))return i.billing_period;
+   const monthNames=["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
+   const descriptions=i.line_items.map(l=>l.description).join(" ");
+   // Historic invoices may be issued in the following month. Prefer the explicit service period.
+   const m=descriptions.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s*(?:[-/ ]\s*)?(20\d{2}|\d{2})?\b/i);
+   if(m){const n=monthNames.indexOf(m[1].slice(0,3).toLowerCase());if(n>=0){const year=m[2]?(m[2].length===2?"20"+m[2]:m[2]):String(i.issue_date).slice(0,4);return year+"-"+String(n+1).padStart(2,"0");}}
+   return String(i.issue_date).slice(0,7);
+ };
+ const period=billingMonth(invoice);
+ const group=invoices.filter(i=>String(i.client_id)===String(invoice.client_id)&&billingMonth(i)===period&&!["Cancelled","Review"].includes(i.status)).sort((a,b)=>a.invoice_number.localeCompare(b.invoice_number));
  const make=(ids:string[])=>{
    const selected=group.filter(i=>ids.includes(String(i.id))),total=selected.reduce((n,i)=>n+Number(i.total),0);
    const multi=selected.length>1;
@@ -668,9 +679,9 @@ info@catcoresolutions.com`};
  <label>Recipient email<input type="email" placeholder="Enter client email address" required value={to} onChange={e=>setTo(e.target.value)}/></label>
  {!client.email&&<small className="mail-hint">No email is saved for this client yet. Enter their correct billing email.</small>}
  <label className="mail-check"><input type="checkbox" checked={saveTo} onChange={e=>setSaveTo(e.target.checked)}/> Save this recipient to the client profile</label>
- <section className="mail-attachments"><div className="fin-head"><h3>PDF attachments ({selected.length})</h3>{group.length>1&&<button type="button" className="fin-secondary" onClick={()=>setAttachments(group.map(i=>String(i.id)))}>Select all {group.length} invoices this month</button>}</div>
+ <section className="mail-attachments"><div className="fin-head"><h3>PDF attachments ({selected.length})</h3>{group.length>1&&<button type="button" className="fin-secondary" onClick={()=>setAttachments(group.map(i=>String(i.id)))}>Select all {group.length} invoices for {period}</button>}</div>
  {group.map(i=><label className="mail-check attachment" key={i.id}><input type="checkbox" checked={selected.includes(String(i.id))} onChange={e=>setAttachments(e.target.checked?[...selected,String(i.id)]:selected.filter(x=>x!==String(i.id)))}/><span><strong>{i.invoice_number}</strong><small>{i.line_items.map(l=>l.description).join(", ")}</small></span><b>{money(i.total)}</b></label>)}
- <p>Only checked invoices will be attached. Other months are not included.</p></section>
+ <p>Only checked invoices for billing period {period} will be attached.</p></section>
  <label>Subject<input required maxLength={250} value={subject} onChange={e=>setSubject(e.target.value)}/></label>
  <label>Email body<textarea required rows={10} maxLength={12000} value={body} onChange={e=>setBody(e.target.value)}/></label>
  {error&&<div className="form-error" role="alert">{error}</div>}
