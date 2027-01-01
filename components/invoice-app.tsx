@@ -5,6 +5,7 @@ import PaymentSettings from "@/components/payment-settings";
 import FinanceWorkspace from "@/components/finance-workspace";
 import { calculateInvoice } from "@/lib/calculations";
 import {isActiveInvoice,isOpeningInvoice,emailSent} from "@/lib/report-scope";
+import {CATCORE_NTN,clientNtn,contactEmails,contactPhones,emailRecipients,emailValid,normalizeWhatsApp,phoneValid} from "@/lib/client-contacts";
 import {
   LayoutDashboard,
   Wallet,
@@ -43,6 +44,8 @@ type Client = {
   company_name: string;
   email: string;
   phone: string;
+  additional_emails?:string[];
+  additional_phones?:string[];
   address: string;
   ntn: string;
   default_tax: number | string;
@@ -651,11 +654,11 @@ function ReceiptDialog({invoice,initialMode,close,onSaved}:{invoice:Invoice;init
  </form></div>;
 }
 function WhatsAppDialog({invoice,client,close,onIssued}:{invoice:Invoice;client:Client;close:()=>void;onIssued:()=>Promise<void>}){
- const [file,setFile]=useState<File|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(true),[shared,setShared]=useState(false),[busy,setBusy]=useState(false),[phone,setPhone]=useState(client.phone||invoice.client_snapshot.phone||"");
+ const savedPhones=contactPhones(client);
+ const [file,setFile]=useState<File|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(true),[shared,setShared]=useState(false),[busy,setBusy]=useState(false),[phone,setPhone]=useState(savedPhones[0]||"");
  const name=invoice.invoice_number.replace(/[\r\n/\\]/g,"_")+".pdf",pdfHref="/api/invoices/"+invoice.id+"/pdf";
  useEffect(()=>{let alive=true;fetch(pdfHref,{method:"POST"}).then(async r=>{if(!r.ok)throw Error("Unable to prepare PDF. Try Download PDF below.");const blob=await r.blob();if(!blob.size||!blob.type.includes("pdf"))throw Error("PDF file is missing or invalid.");if(alive)setFile(new File([blob],name,{type:"application/pdf"}));}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[pdfHref,name]);
- let number=phone.replace(/\D/g,"");if(number.startsWith("00"))number=number.slice(2);else if(number.startsWith("0"))number="92"+number.slice(1);else if(/^3\d{9}$/.test(number))number="92"+number;
- const validPhone=!number||/^\d{7,15}$/.test(number);
+ const number=normalizeWhatsApp(phone),validPhone=!phone.trim()||phoneValid(phone);
  const mobile=typeof navigator!=="undefined"&&(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Macintosh/i.test(navigator.userAgent)&&navigator.maxTouchPoints>1));
  const message="Dear "+(client.contact_name||"Client")+", please find attached "+invoice.invoice_number+" from Catcore Solutions. Total: "+money(invoice.total)+".";
  const chat=number?(mobile?"https://wa.me/"+number+"?text="+encodeURIComponent(message):"https://web.whatsapp.com/send?phone="+number+"&text="+encodeURIComponent(message)):"https://web.whatsapp.com/";
@@ -664,6 +667,7 @@ function WhatsAppDialog({invoice,client,close,onIssued}:{invoice:Invoice;client:
  const share=async()=>{if(!file||busy||!native)return;setError("");try{setBusy(true);await navigator.share({files:[file]});setShared(true);}catch(e){if(!(e instanceof DOMException&&e.name==="AbortError"))setError("File sharing is unavailable. Use Download PDF and Open WhatsApp below.");}finally{setBusy(false);}};
  return <div className="overlay"><section className="modal small receipt-modal" role="dialog" aria-modal="true" aria-label="WhatsApp PDF"><button className="close" aria-label="Close WhatsApp" onClick={close} disabled={busy}><X/></button><h2>Send invoice on WhatsApp</h2><p>{client.company_name} · {client.contact_name}</p>
  <div className="whatsapp-file"><FileText size={24}/><div><strong>{name}</strong><small>{loading?"Preparing PDF…":file?Math.ceil(file.size/1024)+" KB · PDF ready":"Use Download PDF to retry"}</small></div></div>
+ {savedPhones.length>1&&<label>Choose saved WhatsApp number<select value={savedPhones.includes(phone)?phone:""} onChange={e=>setPhone(e.target.value)}>{savedPhones.map((p,i)=><option key={p} value={p}>{p}{i===0?" (Primary)":""}</option>)}<option value="">Enter another number / choose chat</option></select></label>}
  <label>Recipient WhatsApp number (optional)<input type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="e.g. +92 300 1234567"/></label>
  {!number&&<p className="fin-muted">No number saved. Open WhatsApp and select the client yourself.</p>}{!validPhone&&<div className="form-error">Enter a valid number with country code, or clear it to choose a chat.</div>}
  {error&&<div role="alert" className="form-error">{error}</div>}
@@ -708,22 +712,26 @@ Best regards,
 Catcore Solutions
 info@catcoresolutions.com`};
  };
- const [selected,setSelected]=useState<string[]>([String(invoice.id)]),[to,setTo]=useState(client.email||""),[subject,setSubject]=useState(()=>make([String(invoice.id)]).subject),[body,setBody]=useState(()=>make([String(invoice.id)]).body),[sending,setSending]=useState(false),[error,setError]=useState(""),[saveTo,setSaveTo]=useState(false);
+ const savedEmails=contactEmails(client);
+ const [selected,setSelected]=useState<string[]>([String(invoice.id)]),[to,setTo]=useState(savedEmails[0]||""),[subject,setSubject]=useState(()=>make([String(invoice.id)]).subject),[body,setBody]=useState(()=>make([String(invoice.id)]).body),[sending,setSending]=useState(false),[error,setError]=useState(""),[saveTo,setSaveTo]=useState(false);
+ const recipients=emailRecipients(to);
+ const toggleRecipient=(email:string,checked:boolean)=>{const list=checked?emailRecipients([...recipients,email]):recipients.filter(x=>x.toLowerCase()!==email.toLowerCase());setTo(list.join(", "));};
  const setAttachments=(ids:string[])=>{setSelected(ids);const m=make(ids);setSubject(m.subject);setBody(m.body);};
- const send=async(e:React.FormEvent)=>{e.preventDefault();if(sending||!selected.length||!connected)return;setSending(true);setError("");try{
-  const r=await fetch("/api/invoices/email",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({invoice_ids:selected,to,subject,body})});
+ const send=async(e:React.FormEvent)=>{e.preventDefault();if(sending||!selected.length||!connected)return;if(!recipients.length||recipients.length>10||recipients.some(x=>!emailValid(x))){setError("Enter 1–10 valid recipient emails.");return;}setSending(true);setError("");try{
+  const r=await fetch("/api/invoices/email",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({invoice_ids:selected,to:recipients,subject,body})});
   const j=await r.json();if(!r.ok||!j.sent)throw Error(j.error||"No send confirmation was received.");
   let message=j.message||("Email accepted for delivery with "+j.count+" PDF attachment"+(j.count===1?"":"s")+".");
-  if(saveTo&&client.id){try{const cr=await fetch("/api/clients",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({...client,email:to})});if(!cr.ok)message+=" Recipient could not be saved to the client profile.";}catch{message+=" Recipient could not be saved to the client profile."}}
+  if(saveTo&&client.id){try{const all=emailRecipients([...savedEmails,...recipients]);const cr=await fetch("/api/clients",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({...client,email:all[0]||"",additional_emails:all.slice(1),ntn:clientNtn(client.ntn)})});if(!cr.ok)message+=" Recipient could not be saved to the client profile.";}catch{message+=" Recipient could not be saved to the client profile."}}
   await onSent(message);
  }catch(e){setError(e instanceof Error?e.message:"Unable to send email.");}finally{setSending(false);}};
  return <div className="overlay"><form className="modal mail-modal" role="dialog" aria-modal="true" aria-label="Email preview" onSubmit={send}>
  <button type="button" className="close" aria-label="Close email preview" onClick={close} disabled={sending}><X/></button><h2>Send invoice email</h2><p>Review and edit before sending. Nothing is sent until you click Send email.</p>
  {!connected&&<div className="form-error">Email is not configured. Check Settings and Resend.</div>}
  <div className="mail-meta"><span>From</span><strong>Catcore Solutions &lt;billing@send.catcoresolutions.com&gt;</strong><span>Reply to</span><strong>info@catcoresolutions.com</strong></div>
- <label>Recipient email<input type="email" placeholder="Enter client email address" required value={to} onChange={e=>setTo(e.target.value)}/></label>
- {!client.email&&<small className="mail-hint">No email is saved for this client yet. Enter their correct billing email.</small>}
- <label className="mail-check"><input type="checkbox" checked={saveTo} onChange={e=>setSaveTo(e.target.checked)}/> Save this recipient to the client profile</label>
+ {savedEmails.length>0&&<section className="contact-picks"><h3>Send to saved emails</h3>{savedEmails.map((email,i)=><label key={email} className="mail-check"><input type="checkbox" checked={recipients.some(x=>x.toLowerCase()===email.toLowerCase())} onChange={e=>toggleRecipient(email,e.target.checked)}/><span>{email}{i===0?" (Primary)":""}</span></label>)}</section>}
+ <label>Recipient email(s)<input type="email" multiple placeholder="billing@example.com, accounts@example.com" required value={to} onChange={e=>setTo(e.target.value)}/></label>
+ <small className="mail-hint">{savedEmails.length?"Select the recipients above, or enter additional emails separated by commas.":"No email saved. Enter one or more correct billing emails, separated by commas."}</small>
+ <label className="mail-check"><input type="checkbox" checked={saveTo} onChange={e=>setSaveTo(e.target.checked)}/> Save new recipient email(s) to this client profile</label>
  <section className="mail-attachments"><div className="fin-head"><h3>PDF attachments ({selected.length})</h3>{group.length>1&&<button type="button" className="fin-secondary" onClick={()=>setAttachments(group.map(i=>String(i.id)))}>Select all {group.length} invoices for {period}</button>}</div>
  {group.map(i=><label className="mail-check attachment" key={i.id}><input type="checkbox" checked={selected.includes(String(i.id))} onChange={e=>setAttachments(e.target.checked?[...selected,String(i.id)]:selected.filter(x=>x!==String(i.id)))}/><span><strong>{i.invoice_number}.pdf</strong><small>{i.line_items.map(l=>l.description).join(", ")}</small></span><b>{money(i.total)}</b></label>)}
  <p>Only checked invoices for billing period {period} will be attached.</p></section>
@@ -838,11 +846,7 @@ function Clients({ clients, add, edit, openInvoice }: any) {
             <h3>{c.company_name}</h3>
             <p>{c.contact_name}</p>
             <small>
-              {c.email || "Email not added"}
-              <br />
-              {c.phone || "WhatsApp not added"}
-              <br />
-              {c.ntn ? "NTN " + c.ntn : "NTN not added"}
+              <span className="client-contact-lines">{contactEmails(c).length?contactEmails(c).map((e,i)=><span key={e}>{e}{i===0&&contactEmails(c).length>1?" · Primary":""}</span>):<span>Email not added</span>}{contactPhones(c).length?contactPhones(c).map((p,i)=><span key={p}>{p}{i===0&&contactPhones(c).length>1?" · Primary":""}</span>):<span>WhatsApp not added</span>}{clientNtn(c.ntn)&&<span>Client NTN: {clientNtn(c.ntn)}</span>}</span>
             </small>
             <button onClick={() => openInvoice(c)}>
               Create invoice <ChevronRight />
@@ -1228,11 +1232,12 @@ function Preview({ draft, calc, back, approve, busy, approvalError }: any) {
   );
 }
 function CreateClient({ close, done, initial }: any) {
-  const [f, setF] = useState(initial||{
+  const [f, setF] = useState(initial?{...initial,ntn:clientNtn(initial.ntn),additional_emails:Array.isArray(initial.additional_emails)?initial.additional_emails:[],additional_phones:Array.isArray(initial.additional_phones)?initial.additional_phones:[]}:{
       contact_name: "",
       company_name: "",
       email: "",
       phone: "",
+      additional_emails:[],additional_phones:[],
       address: "",
       ntn: "",
       default_tax: 0,
@@ -1273,21 +1278,10 @@ function CreateClient({ close, done, initial }: any) {
           onChange={(e) => setF({ ...f, company_name: e.target.value })}
         />
       </label>
-      <label>
-        Email
-        <input
-          type="email"
-          value={f.email}
-          onChange={(e) => setF({ ...f, email: e.target.value })}
-        />
-      </label>
-      <label>
-        WhatsApp
-        <input
-          value={f.phone}
-          onChange={(e) => setF({ ...f, phone: e.target.value })}
-        />
-      </label>
+      <label>Primary billing email<input type="email" value={f.email} onChange={e=>setF({...f,email:e.target.value})}/></label>
+      <div className="client-extra-contacts">{(f.additional_emails||[]).map((v:string,i:number)=><div className="contact-edit-row" key={i}><input aria-label={"Additional email "+(i+1)} type="email" placeholder="Additional billing email" value={v} onChange={e=>setF({...f,additional_emails:f.additional_emails.map((x:string,j:number)=>j===i?e.target.value:x)})}/><button type="button" className="fin-secondary" aria-label={"Remove email "+(i+1)} onClick={()=>setF({...f,additional_emails:f.additional_emails.filter((_:string,j:number)=>j!==i)})}><X size={16}/></button></div>)}{(f.additional_emails||[]).length<9&&<button type="button" className="fin-secondary" onClick={()=>setF({...f,additional_emails:[...f.additional_emails,""]})}><Plus size={15}/> Add another email</button>}</div>
+      <label>Primary WhatsApp number<input type="tel" value={f.phone} onChange={e=>setF({...f,phone:e.target.value})}/></label>
+      <div className="client-extra-contacts">{(f.additional_phones||[]).map((v:string,i:number)=><div className="contact-edit-row" key={i}><input aria-label={"Additional WhatsApp number "+(i+1)} type="tel" placeholder="+92 …" value={v} onChange={e=>setF({...f,additional_phones:f.additional_phones.map((x:string,j:number)=>j===i?e.target.value:x)})}/><button type="button" className="fin-secondary" aria-label={"Remove WhatsApp "+(i+1)} onClick={()=>setF({...f,additional_phones:f.additional_phones.filter((_:string,j:number)=>j!==i)})}><X size={16}/></button></div>)}{(f.additional_phones||[]).length<9&&<button type="button" className="fin-secondary" onClick={()=>setF({...f,additional_phones:[...f.additional_phones,""]})}><Plus size={15}/> Add another WhatsApp number</button>}</div>
       <label>
         Address
         <textarea
@@ -1296,11 +1290,13 @@ function CreateClient({ close, done, initial }: any) {
         />
       </label>
       <label>
-        NTN
+        Client NTN (optional)
         <input
+          placeholder="Only the client’s own NTN"
           value={f.ntn}
           onChange={(e) => setF({ ...f, ntn: e.target.value })}
         />
+        <small>Catcore Solutions NTN is {CATCORE_NTN}; it appears separately on invoices.</small>
       </label>
     </SmallForm>
   );

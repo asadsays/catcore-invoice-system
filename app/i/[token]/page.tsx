@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { getSql } from "@/lib/db";
 import { getBanks, paymentSchema } from "@/lib/payments";
 import OnlineInvoice from "@/components/online-invoice";
+import {publicClient} from "@/lib/client-contacts";
 export const dynamic = "force-dynamic";
 export const metadata = {
   title: "Invoice | Catcore Solutions",
@@ -19,8 +20,7 @@ export default async function Page({
     await getSql()`SELECT i.invoice_number,i.client_snapshot,i.issue_date,i.due_date,i.line_items,i.subtotal,i.discount,i.tax_rate,i.tax_amount,i.delivery,i.total,i.notes FROM invoices i JOIN invoice_public_links l ON i.id=l.invoice_id WHERE l.short_token=${token}`;
   if (!rows.length) notFound();
   const invoice = JSON.parse(JSON.stringify(rows[0]));
-  delete invoice.client_snapshot.email;
-  delete invoice.client_snapshot.phone;
+  invoice.client_snapshot=publicClient(invoice.client_snapshot);
   const banks = await getBanks();
   return <OnlineInvoice invoice={invoice} banks={banks} />;
 }

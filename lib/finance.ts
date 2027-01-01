@@ -1,4 +1,4 @@
-import { ensureSchema, getSql } from "./db";
+import { ensureSchema, ensureClientContactsSchema, getSql } from "./db";
 import { calculateInvoice } from "./calculations";
 let schema: Promise<void> | null = null;
 export const pkDate=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Karachi",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
@@ -16,7 +16,7 @@ export async function financeSchema(){
  schema=(async()=>{
   const sql=getSql();
   const existing=await sql`SELECT to_regclass('public.finance_schema_v4') version4,to_regclass('public.finance_schema_v3') marker,to_regclass('public.invoices') invoice_table`;
-  if(existing[0]?.version4)return;
+  if(existing[0]?.version4){await ensureClientContactsSchema();return;}
   if(!existing[0]?.marker){
   if(!existing[0]?.invoice_table)await ensureSchema();
   await sql.transaction([
@@ -44,6 +44,7 @@ export async function financeSchema(){
     sql`CREATE TABLE IF NOT EXISTS finance_month_end_reminders(period TEXT PRIMARY KEY,attempted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),sent_at TIMESTAMPTZ,provider_id TEXT,error TEXT)`,
     sql`CREATE TABLE IF NOT EXISTS finance_schema_v4(id INTEGER PRIMARY KEY)`
   ]);
+  await ensureClientContactsSchema();
  })().catch(e=>{schema=null;throw e});return schema;
 }
 export async function generatePayroll(period:string){

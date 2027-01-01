@@ -3,6 +3,7 @@ import { logo } from "@/lib/brand";
 import Image from "next/image";
 import { useState } from "react";
 import type { Bank } from "@/lib/payments";
+import {CATCORE_NTN,clientNtn} from "@/lib/client-contacts";
 const money = (x: any) =>
   "Rs " + Number(x || 0).toLocaleString("en-PK", { maximumFractionDigits: 2 });
 export default function OnlineInvoice({
@@ -48,6 +49,7 @@ export default function OnlineInvoice({
             unoptimized
           />
         </div>
+        <p className="issuer-ntn"><strong>Catcore Solutions NTN:</strong> {CATCORE_NTN}</p>
         <h3>Invoice to</h3>
         <p>
           {invoice.client_snapshot.contact_name}
@@ -56,8 +58,8 @@ export default function OnlineInvoice({
           <br />
           {invoice.client_snapshot.address}
         </p>
-        {invoice.client_snapshot.ntn ? (
-          <p>NTN: {invoice.client_snapshot.ntn}</p>
+        {clientNtn(invoice.client_snapshot.ntn) ? (
+          <p>Client NTN: {clientNtn(invoice.client_snapshot.ntn)}</p>
         ) : null}
         <table>
           <thead>
@@ -182,3 +184,4 @@ export default function OnlineInvoice({
     </div>
   );
 }
+

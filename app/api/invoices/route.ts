@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { ensureSchema, getSql, first } from "@/lib/db";
 import { requireAuth } from "@/lib/auth";
 import { financeSchema } from "@/lib/finance";
+import {clientNtn} from "@/lib/client-contacts";
 export async function POST(req: Request) {
   try {
     const denied = await requireAuth(req);
@@ -40,7 +41,7 @@ export async function POST(req: Request) {
     } = calculated;
     await financeSchema();
     const sql = getSql();
-    const out = await sql`WITH allocated AS (UPDATE finance_invoice_counter SET last_number=last_number+1 WHERE id=1 RETURNING last_number) INSERT INTO invoices(invoice_number,legacy_number,client_id,client_snapshot,issue_date,due_date,status,line_items,subtotal,tax_rate,tax_amount,discount,delivery,total,notes) SELECT 'Catcore invoice '||last_number,last_number,${b.client.id},${JSON.stringify(b.client)}::jsonb,${b.issue_date}::date,${b.due_date||null}::date,${b.status||'Draft'},${JSON.stringify(items)}::jsonb,${subtotal},${taxRate},${taxAmount},${discount},${delivery},${total},${b.notes||''} FROM allocated RETURNING *`;
+    const out = await sql`WITH allocated AS (UPDATE finance_invoice_counter SET last_number=last_number+1 WHERE id=1 RETURNING last_number) INSERT INTO invoices(invoice_number,legacy_number,client_id,client_snapshot,issue_date,due_date,status,line_items,subtotal,tax_rate,tax_amount,discount,delivery,total,notes) SELECT 'Catcore invoice '||last_number,last_number,${b.client.id},${JSON.stringify({...b.client,ntn:clientNtn(b.client.ntn),additional_emails:undefined,additional_phones:undefined})}::jsonb,${b.issue_date}::date,${b.due_date||null}::date,${b.status||'Draft'},${JSON.stringify(items)}::jsonb,${subtotal},${taxRate},${taxAmount},${discount},${delivery},${total},${b.notes||''} FROM allocated RETURNING *`;
     return NextResponse.json(first(out), { status: 201 });
   } catch (e) {
     console.error("[invoices]", e);
@@ -50,3 +51,4 @@ export async function POST(req: Request) {
     );
   }
 }
+

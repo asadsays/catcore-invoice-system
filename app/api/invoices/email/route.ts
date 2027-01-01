@@ -7,6 +7,7 @@ import { invoiceLink } from "@/lib/invoice-link";
 import { getSql } from "@/lib/db";
 import { financeSchema } from "@/lib/finance";
 import { requireAuth } from "@/lib/auth";
+import {emailRecipients,emailValid} from "@/lib/client-contacts";
 
 export const runtime="nodejs";
 export const maxDuration=60;
@@ -36,8 +37,8 @@ export async function POST(req:Request){
   }
   const ids=Array.isArray(b.invoice_ids)?Array.from(new Set<string>(b.invoice_ids.map(String))):[];
   if(!ids.length||ids.length>10||ids.some(x=>!/^\d{1,15}$/.test(x)))return fail("Select one to ten invoices.");
-  const to=String(b.to||"").trim(),subject=String(b.subject||"").trim(),body=String(b.body||"").trim();
-  if(!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(to)||to.length>254)return fail("Enter a valid recipient email.");
+  const to=emailRecipients(b.to),subject=String(b.subject||"").trim(),body=String(b.body||"").trim();
+  if(!to.length||to.length>10||to.some(x=>!emailValid(x)))return fail("Enter 1–10 valid recipient email addresses.");
   if(!subject||subject.length>250||!body||body.length>12000)return fail("Enter an email subject and message.");
   if(!process.env.RESEND_API_KEY||!process.env.INVOICE_FROM_EMAIL)return fail("Email is not connected. Open Settings to check Resend.",503);
   await financeSchema();const sql=getSql();
