@@ -1,7 +1,7 @@
 import {NextResponse} from "next/server";
 import {requireAuth} from "@/lib/auth";
 import {getSql} from "@/lib/db";
-import {financeSchema,generatePayroll,generateRecurring,pkDate,money,string,date,month,id} from "@/lib/finance";
+import {financeSchema,generatePayroll,generateRecurring,pkDate,monthEnd,money,string,date,month,id} from "@/lib/finance";
 export const dynamic="force-dynamic";
 const bad=(msg:string,status=400)=>NextResponse.json({error:msg},{status});
 export async function GET(req:Request){
@@ -31,7 +31,9 @@ export async function GET(req:Request){
  (SELECT coalesce(sum(amount),0) FROM finance_loan_repayments WHERE to_char(received_on,'YYYY-MM')=${period}) loan_in,
  (SELECT coalesce(sum(principal-repaid),0) FROM finance_loans WHERE status='Disbursed') loan_balance,
  (SELECT coalesce(sum(amount),0) FROM finance_commission_payments WHERE to_char(paid_on,'YYYY-MM')=${period}) commission_paid`
- ]);return NextResponse.json({employees,payroll,loans,repayments,receipts,expenses,sales,recurring,invoices,commissions,commissionPayments,summary:summary[0],period,scheduled:Boolean(process.env.CRON_SECRET)});
+ ]);const current=pkDate(),currentMonth=current.slice(0,7),lastDay=monthEnd(currentMonth);
+ const reminder=await sql`SELECT sent_at,error FROM finance_month_end_reminders WHERE period=${currentMonth}`;
+ return NextResponse.json({employees,payroll,loans,repayments,receipts,expenses,sales,recurring,invoices,commissions,commissionPayments,summary:summary[0],period,scheduled:Boolean(process.env.CRON_SECRET),reminder:{date:lastDay,configured:Boolean(process.env.CRON_SECRET&&process.env.RESEND_API_KEY&&process.env.INVOICE_FROM_EMAIL),sent:Boolean(reminder[0]?.sent_at),error:Boolean(reminder[0]?.error),due:current===lastDay}});
  }catch(e){console.error("[finance read]",e);return bad("Unable to load finance workspace.",500);}
 }
 export async function POST(req:Request){
@@ -46,7 +48,17 @@ export async function POST(req:Request){
  case "payroll_adjust":{const bonus=money(b.bonus,true),deduction=money(b.deduction,true);rows=await sql`UPDATE finance_payroll SET bonus=${bonus},deduction=${deduction},note=${string(b.note,1000,false)} WHERE id=${id(b.id)} AND status='Draft' AND basic+${bonus}>=${deduction} RETURNING id`;break;}
  case "payroll_paid":rows=await sql`UPDATE finance_payroll SET status='Paid',paid_on=${date(b.paid_on||pkDate())}::date WHERE id=${id(b.id)} AND status='Draft' RETURNING id`;break;
  case "expense":rows=await sql`INSERT INTO finance_expenses(category,description,amount,spent_on,reference) VALUES(${string(b.category,80)},${string(b.description,500)},${money(b.amount)},${date(b.spent_on)}::date,${string(b.reference,200,false)}) RETURNING id`;break;
- case "receipt":{const amount=money(b.amount),invoice=id(b.invoice_id);rows=await sql`WITH updated AS (UPDATE invoices SET paid_amount=paid_amount+${amount},status=CASE WHEN paid_amount+${amount}=total THEN 'Paid' ELSE 'Partially Paid' END,updated_at=NOW() WHERE id=${invoice} AND status IN ('Imported','Sent','Overdue','Partially Paid') AND paid_amount+${amount}<=total RETURNING id) INSERT INTO finance_receipts(invoice_id,amount,received_on,method,reference) SELECT id,${amount},${date(b.received_on)}::date,${string(b.method,80)},${string(b.reference,200,false)} FROM updated RETURNING id`;break;}
+ case "receipt":{
+  const amount=money(b.amount),invoice=id(b.invoice_id),received=date(b.received_on),method=string(b.method,80),reference=string(b.reference,200,false),key=b.request_key?string(b.request_key,100):null;
+  if(received>pkDate())return bad("Payment date cannot be in the future.");
+  const mode=b.payment_mode==="full"?"full":b.payment_mode==="partial"?"partial":"any";
+  const previous=async()=>key?(await sql`SELECT id,invoice_id,amount,received_on::text received_on,method,reference FROM finance_receipts WHERE request_key=${key}`)[0]:null;
+  const replay=(p:any)=>String(p.invoice_id)===invoice&&Number(p.amount)===amount&&p.received_on===received&&p.method===method&&p.reference===reference?NextResponse.json({ok:true,id:p.id,replayed:true}):bad("This payment request was already used. Refresh and check the payment history before recording another payment.",409);
+  const prior=await previous();if(prior)return replay(prior);
+  try{rows=await sql`WITH updated AS (UPDATE invoices SET paid_amount=paid_amount+${amount},status=CASE WHEN paid_amount+${amount}=total THEN 'Paid' ELSE 'Partially Paid' END,updated_at=NOW() WHERE id=${invoice} AND status IN ('Imported','Sent','Overdue','Partially Paid') AND paid_amount+${amount}<=total AND (${mode}<>'full' OR paid_amount+${amount}=total) AND (${mode}<>'partial' OR paid_amount+${amount}<total) RETURNING id) INSERT INTO finance_receipts(invoice_id,amount,received_on,method,reference,request_key) SELECT id,${amount},${received}::date,${method},${reference},${key} FROM updated RETURNING id`;}
+  catch(e){const p=await previous();if(p)return replay(p);throw e;}
+  if(!rows.length){const p=await previous();if(p)return replay(p);}break;
+ }
  case "loan":{const employee=b.employee_id?id(b.employee_id):null;let borrower=string(b.borrower,200,!employee);if(employee){const e=await sql`SELECT name FROM finance_employees WHERE id=${employee}`;if(!e.length)throw Error("Employee does not exist.");borrower=e[0].name;}const entered=date(b.request_date),given=b.already_disbursed===true;rows=await sql`INSERT INTO finance_loans(employee_id,borrower,principal,request_date,note,status,disbursed_on) VALUES(${employee},${borrower},${money(b.amount)},${entered}::date,${string(b.note,1000,false)},${given?"Disbursed":"Requested"},${given?entered:null}::date) RETURNING id`;break;}
  case "loan_stage":{if(!["Approved","Rejected","Disbursed"].includes(b.status))throw Error("Invalid loan status.");rows=await sql`UPDATE finance_loans SET status=${b.status},disbursed_on=CASE WHEN ${b.status}='Disbursed' THEN ${date(b.disbursed_on||pkDate())}::date ELSE disbursed_on END WHERE id=${id(b.id)} AND ((status='Requested' AND ${b.status} IN ('Approved','Rejected')) OR (status='Approved' AND ${b.status}='Disbursed')) RETURNING id`;break;}
  case "loan_repay":{const amount=money(b.amount);rows=await sql`WITH updated AS (UPDATE finance_loans SET repaid=repaid+${amount},status=CASE WHEN repaid+${amount}=principal THEN 'Repaid' ELSE 'Disbursed' END WHERE id=${id(b.id)} AND status='Disbursed' AND repaid+${amount}<=principal RETURNING id) INSERT INTO finance_loan_repayments(loan_id,amount,received_on,note) SELECT id,${amount},${date(b.received_on)}::date,${string(b.note,500,false)} FROM updated RETURNING id`;break;}

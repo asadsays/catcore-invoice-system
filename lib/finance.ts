@@ -2,6 +2,10 @@ import { ensureSchema, getSql } from "./db";
 import { calculateInvoice } from "./calculations";
 let schema: Promise<void> | null = null;
 export const pkDate=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Karachi",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+export const monthEnd=(period:string)=>{
+ const [y,m]=period.split("-").map(Number);
+ return period+"-"+String(new Date(Date.UTC(y,m,0)).getUTCDate()).padStart(2,"0");
+};
 export const money=(v:unknown,allowZero=false)=>{const n=Number(v);if(!Number.isFinite(n)||n<0||(!allowZero&&n===0)||n>1e10)throw Error("Enter a valid PKR amount.");return Math.round(n*100)/100;};
 export const string=(v:unknown,max=300,required=true)=>{const s=String(v??"").trim();if((required&&!s)||s.length>max)throw Error("Required text is missing or too long.");return s;};
 export const date=(v:unknown)=>{const s=String(v||"");if(!/^\d{4}-\d{2}-\d{2}$/.test(s)||Number.isNaN(Date.parse(s))||new Date(s).toISOString().slice(0,10)!==s)throw Error("Enter a valid date.");return s;};
@@ -11,8 +15,9 @@ export async function financeSchema(){
  if(schema)return schema;
  schema=(async()=>{
   const sql=getSql();
-  const existing=await sql`SELECT to_regclass('public.finance_schema_v3') marker,to_regclass('public.invoices') invoice_table`;
-  if(existing[0]?.marker)return;
+  const existing=await sql`SELECT to_regclass('public.finance_schema_v4') version4,to_regclass('public.finance_schema_v3') marker,to_regclass('public.invoices') invoice_table`;
+  if(existing[0]?.version4)return;
+  if(!existing[0]?.marker){
   if(!existing[0]?.invoice_table)await ensureSchema();
   await sql.transaction([
   sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS source_key TEXT UNIQUE, ADD COLUMN IF NOT EXISTS legacy_number INTEGER, ADD COLUMN IF NOT EXISTS review_note TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS paid_amount NUMERIC(14,2) NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS recurring_key TEXT UNIQUE, ADD COLUMN IF NOT EXISTS billing_period TEXT`,
@@ -32,7 +37,13 @@ export async function financeSchema(){
   sql`CREATE TABLE IF NOT EXISTS finance_commissions(id BIGSERIAL PRIMARY KEY,invoice_id BIGINT NOT NULL REFERENCES invoices(id),recipient TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('Fixed','Percent')),rate NUMERIC(14,2) NOT NULL CHECK(rate>0),basis TEXT NOT NULL CHECK(basis IN ('Invoiced','Collected')),amount NUMERIC(14,2) NOT NULL CHECK(amount>0),paid NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(paid>=0 AND paid<=amount),created_on DATE NOT NULL,note TEXT NOT NULL DEFAULT '',UNIQUE(invoice_id,recipient))`,
   sql`ALTER TABLE finance_commissions ADD COLUMN IF NOT EXISTS repeat_on_recurring BOOLEAN NOT NULL DEFAULT FALSE`,
   sql`CREATE TABLE IF NOT EXISTS finance_commission_payments(id BIGSERIAL PRIMARY KEY,commission_id BIGINT NOT NULL REFERENCES finance_commissions(id),amount NUMERIC(14,2) NOT NULL CHECK(amount>0),paid_on DATE NOT NULL,reference TEXT DEFAULT '')`,
-  sql`CREATE TABLE IF NOT EXISTS finance_schema_v3(id INTEGER PRIMARY KEY)`]);
+  sql`CREATE TABLE IF NOT EXISTS finance_schema_v3(id INTEGER PRIMARY KEY)`]);}
+  await sql.transaction([
+    sql`ALTER TABLE finance_receipts ADD COLUMN IF NOT EXISTS request_key TEXT`,
+    sql`CREATE UNIQUE INDEX IF NOT EXISTS finance_receipts_request_key ON finance_receipts(request_key) WHERE request_key IS NOT NULL`,
+    sql`CREATE TABLE IF NOT EXISTS finance_month_end_reminders(period TEXT PRIMARY KEY,attempted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),sent_at TIMESTAMPTZ,provider_id TEXT,error TEXT)`,
+    sql`CREATE TABLE IF NOT EXISTS finance_schema_v4(id INTEGER PRIMARY KEY)`
+  ]);
  })().catch(e=>{schema=null;throw e});return schema;
 }
 export async function generatePayroll(period:string){
@@ -64,3 +75,4 @@ export async function generateRecurring(period:string, automatic=false){
  }
  return out;
 }
+

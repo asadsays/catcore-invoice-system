@@ -33,6 +33,7 @@ import {
   AlertCircle,
   CheckSquare,
   LogOut,
+  Clock,
 } from "lucide-react";
 
 type Client = {
@@ -106,7 +107,7 @@ type Draft = {
   status: string;
 };
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Karachi",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 const plusDays = (days: number) => {
   const d = new Date();
   d.setDate(d.getDate() + days);
@@ -143,6 +144,7 @@ export default function InvoiceApp() {
     [approvalError,setApprovalError]=useState(""),
     [editingClient,setEditingClient]=useState<Client|null>(null),
     [command, setCommand] = useState("");
+  const [invoiceFilter,setInvoiceFilter]=useState("All"),[receiptInvoice,setReceiptInvoice]=useState<{invoice:Invoice;mode:"full"|"partial"|"history"}|null>(null),[whatsappInvoice,setWhatsappInvoice]=useState<Invoice|null>(null);
   const [emailInvoice,setEmailInvoice]=useState<Invoice|null>(null),[reviewInvoice,setReviewInvoice]=useState<Invoice|null>(null),[reviewBusy,setReviewBusy]=useState(false);
   const [notice, setNotice] = useState(""),
     [health, setHealth] = useState({
@@ -325,23 +327,7 @@ export default function InvoiceApp() {
       setNotice(e instanceof Error ? e.message : "Unable to download PDF");
     }
   };
-  const whatsapp = async (inv: Invoice) => {
-    try {
-      const r = await fetch(`/api/invoices/${inv.id}/share`, {
-        method: "POST",
-      });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error);
-      let p = (inv.client_snapshot.phone || "").replace(/\D/g, "");
-      if (p.startsWith("0")) p = "92" + p.slice(1);
-      const msg = encodeURIComponent(
-        `Dear ${inv.client_snapshot.contact_name}, Catcore Solutions invoice ${inv.invoice_number}. Total: ${money(inv.total)}. View invoice and payment options: ${window.location.origin + j.path}`,
-      );
-      window.location.assign(`https://wa.me/${p}?text=${msg}`);
-    } catch (e) {
-      setNotice(e instanceof Error ? e.message : "Unable to open WhatsApp");
-    }
-  };
+  const whatsapp=(inv:Invoice)=>{if(inv.status==="Review"){setReviewInvoice(inv);return;}if(inv.status==="Cancelled"){setNotice("This invoice has been cancelled.");return;}setWhatsappInvoice(inv);};
   const email=(inv:Invoice)=>{if(inv.status==="Review"){setReviewInvoice(inv);return;}if(inv.status==="Cancelled"){setNotice("This invoice has been cancelled.");return;}setEmailInvoice(inv);};
   const approveReview=async(approve:boolean)=>{
     if(!reviewInvoice||reviewBusy)return;
@@ -354,17 +340,17 @@ export default function InvoiceApp() {
   };
   const signOut=async()=>{await fetch("/api/auth/logout",{method:"POST"});window.location.replace("/login");};
   const openFinance=(section="Summary",invoiceId="")=>{setFinanceStart(section);setPaymentInvoice(invoiceId);setFinanceKey(k=>k+1);setView("Finance");};
-  const recordPayment=(inv:Invoice)=>{openFinance("Receipts",String(inv.id));};
+  const recordPayment=(inv:Invoice,mode:"full"|"partial"|"history"="full")=>{setReceiptInvoice({invoice:inv,mode});};
   const status = async (inv: Invoice, value: string) => {
     if(inv.status==="Review"&&value!=="Cancelled"){setReviewInvoice(inv);return;}
-    if(value==="Paid"||value==="Partially Paid"){recordPayment(inv);return;}
+    if(value==="Paid"||value==="Partially Paid"){recordPayment(inv,value==="Paid"?"full":"partial");return;}
     const response=await fetch(`/api/invoices/${inv.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: value }),
     });
-    if(!response.ok){setNotice("Unable to change status. This invoice may already have a payment recorded.");return;}
-    await load();
+    if(!response.ok){setNotice("Unable to change status. This invoice may already have a payment recorded.");return false;}
+    await load(true);return true;
   };
   const nav = [
     ["Finance", "Home", LayoutDashboard],
@@ -385,7 +371,7 @@ export default function InvoiceApp() {
             <button
               key={n}
               className={view === n ? "active" : ""}
-              onClick={() => n==="Finance"?openFinance():setView(n)}
+              onClick={() => {if(n==="Finance"){openFinance();return;}if(n==="Invoices")setInvoiceFilter("All");setView(n);}}
             >
               <I />
               {label}
@@ -444,9 +430,11 @@ export default function InvoiceApp() {
                 setView={setView}
               />
             ) : null}
-            {view === "Finance" ? <FinanceWorkspace key={financeKey} initialTab={financeStart} initialInvoiceId={paymentInvoice} refreshParent={() => { void load(true); }} openInvoice={()=>openInvoice()} viewInvoices={()=>setView("Invoices")} /> : null}
+            {view === "Finance" ? <FinanceWorkspace key={financeKey} initialTab={financeStart} initialInvoiceId={paymentInvoice} refreshParent={() => { void load(true); }} openInvoice={()=>openInvoice()} viewInvoices={(filter="All")=>{setInvoiceFilter(filter);setView("Invoices");}} /> : null}
             {view === "Invoices" ? (
               <Invoices
+                key={invoiceFilter}
+                initialFilter={invoiceFilter}
                 invoices={data.invoices}
                 duplicate={duplicate}
                 pdf={pdf}
@@ -484,6 +472,8 @@ export default function InvoiceApp() {
           </>
         ) : null}
       </main>
+      {receiptInvoice?<ReceiptDialog key={receiptInvoice.invoice.id+receiptInvoice.mode} invoice={receiptInvoice.invoice} initialMode={receiptInvoice.mode} close={()=>setReceiptInvoice(null)} onSaved={async(message)=>{setReceiptInvoice(null);setNotice(message);await load(true);}}/>:null}
+      {whatsappInvoice&&data?<WhatsAppDialog key={whatsappInvoice.id} invoice={whatsappInvoice} client={data.clients.find(c=>String(c.id)===String(whatsappInvoice.client_id))||whatsappInvoice.client_snapshot} close={()=>setWhatsappInvoice(null)} onIssued={async()=>{if(await status(whatsappInvoice,"Sent")){setWhatsappInvoice(null);setNotice("Invoice marked issued. Record payments when they arrive.");}}}/>:null}
       {emailInvoice && data ? <EmailComposer key={emailInvoice.id} invoice={emailInvoice} invoices={data.invoices} client={data.clients.find(c=>String(c.id)===String(emailInvoice.client_id))||emailInvoice.client_snapshot} connected={health.email&&health.sender} close={()=>setEmailInvoice(null)} onSent={async(message)=>{setEmailInvoice(null);setNotice(message);await load(true);}}/>:null}
       {reviewInvoice ? <div className="overlay"><section className="modal small review-modal" role="dialog" aria-modal="true" aria-label="Check invoice"><button className="close" aria-label="Close" onClick={()=>setReviewInvoice(null)} disabled={reviewBusy}><X/></button><h2>Check invoice</h2><p>{reviewInvoice.invoice_number} · {reviewInvoice.client_snapshot.company_name}</p><div className="review-reason"><AlertCircle size={20}/><div><strong>Why this invoice needs checking</strong><p>{reviewInvoice.review_note||"The imported record was flagged for review. Confirm the invoice details before issuing it."}</p></div></div><div className="review-amount"><span>Invoice amount</span><strong>{money(reviewInvoice.total)}</strong></div><ul className="review-lines">{reviewInvoice.line_items.map((x,i)=><li key={i}>{x.description}<span>{money(x.amount??x.quantity*x.rate)}</span></li>)}</ul><p>Only approve if these details are correct and this is not a duplicate. Approval does not record payment or send an email.</p><footer><button onClick={()=>setReviewInvoice(null)} disabled={reviewBusy}>Keep for review</button><button onClick={()=>{if(confirm("Cancel this invoice? The record will stay in history."))void approveReview(false);}} disabled={reviewBusy}>Cancel invoice</button><button className="primary" onClick={()=>void approveReview(true)} disabled={reviewBusy}>Approve invoice</button></footer></section></div>:null}
       {dialog === "invoice" ? (
@@ -634,6 +624,48 @@ function Recent({
     </>
   );
 }
+function ReceiptDialog({invoice,initialMode,close,onSaved}:{invoice:Invoice;initialMode:"full"|"partial"|"history";close:()=>void;onSaved:(message:string)=>Promise<void>}){
+ const [mode,setMode]=useState(initialMode),[current,setCurrent]=useState({total:Number(invoice.total),paid:Number(invoice.paid_amount||0),status:invoice.status}),[history,setHistory]=useState<any[]>([]),[ready,setReady]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(""),[busy,setBusy]=useState(false),[amount,setAmount]=useState(""),[date,setDate]=useState(today()),[method,setMethod]=useState("Bank transfer"),[reference,setReference]=useState(""),[requestKey]=useState(()=>crypto.randomUUID());
+ useEffect(()=>{let alive=true;fetch("/api/invoices/"+invoice.id,{cache:"no-store"}).then(async r=>{const j=await r.json();if(!r.ok)throw Error(j.error);if(alive){setCurrent({total:Number(j.invoice.total),paid:Number(j.invoice.paid_amount||0),status:j.invoice.status});setHistory(j.receipts||[]);setReady(true);}}).catch(e=>{if(alive)setError(e.message||"Unable to load payment details.");}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[invoice.id]);
+ const balance=Math.max(0,Math.round((current.total-current.paid)*100)/100),receiving=mode==="full"?balance:Number(amount),eligible=["Sent","Imported","Overdue","Partially Paid"].includes(current.status)&&balance>0;
+ const submit=async(e:React.FormEvent)=>{e.preventDefault();if(busy||loading||!ready||!eligible||!(receiving>0)||receiving>balance||date>today()||(mode==="partial"&&receiving>=balance))return;setBusy(true);setError("");try{
+  const r=await fetch("/api/finance",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"receipt",invoice_id:invoice.id,amount:receiving,received_on:date,method,reference,request_key:requestKey,payment_mode:mode})});const j=await r.json();if(!r.ok)throw Error(j.error||"Unable to record payment.");
+  await onSaved(receiving===balance?"Payment received in full — "+invoice.invoice_number+" is paid.":"Partial payment recorded — remaining balance "+money(balance-receiving)+".");
+ }catch(e){setError(e instanceof Error?e.message:"Unable to record payment.");}finally{setBusy(false);}};
+ return <div className="overlay"><form className="modal small receipt-modal" role="dialog" aria-modal="true" aria-label="Invoice payment" onSubmit={submit}>
+  <button type="button" className="close" aria-label="Close payment" disabled={busy} onClick={close}><X/></button><h2>{mode==="history"?"Payment history":"Record payment"}</h2><p>{invoice.invoice_number} · {invoice.client_snapshot.company_name}</p>
+  <div className="receipt-totals"><div><span>Invoice total</span><strong>{money(current.total)}</strong></div><div><span>Received</span><strong className="paid-money">{money(current.paid)}</strong></div><div><span>Balance due</span><strong className="due-money">{money(balance)}</strong></div></div>
+  {loading?<p>Checking latest balance…</p>:eligible&&mode!=="history"?<>
+   <div className="receipt-mode"><button type="button" className={mode==="full"?"selected":""} onClick={()=>setMode("full")}>Full remaining payment</button><button type="button" className={mode==="partial"?"selected":""} onClick={()=>setMode("partial")}>Partial payment</button></div>
+   <label>Amount received (PKR)<input type="number" min=".01" step=".01" max={mode==="partial"?Math.max(0,balance-.01):balance} required readOnly={mode==="full"} value={mode==="full"?balance:amount} onChange={e=>setAmount(e.target.value)}/></label>
+   <div className="receipt-fields"><label>Actual payment date<input type="date" max={today()} required value={date} onChange={e=>setDate(e.target.value)}/></label><label>Method<select value={method} onChange={e=>setMethod(e.target.value)}>{["Bank transfer","Cash","Cheque","Other"].map(m=><option key={m}>{m}</option>)}</select></label></div>
+   <label>Reference (optional)<input placeholder="Transaction ID / note" maxLength={200} value={reference} onChange={e=>setReference(e.target.value)}/></label>
+   <p className="fin-muted">Record only money already received. No funds are transferred.</p>
+  </>:mode==="history"&&eligible?<div className="fin-actions"><button type="button" className="fin-secondary" onClick={()=>setMode("full")}>Mark received</button><button type="button" className="fin-secondary" onClick={()=>setMode("partial")}>Partial payment</button></div>:<p>{balance===0?"This invoice is paid in full.":"This invoice must be issued or checked before recording payment."}</p>}
+  {history.length>0&&<div className="receipt-history"><h3>Previous payments</h3>{history.map(r=><div key={r.id}><span>{r.received_on} · {r.method}{r.reference?" · "+r.reference:""}</span><strong>{money(r.amount)}</strong></div>)}</div>}
+  {error&&<div className="form-error" role="alert">{error}</div>}
+  <footer><button type="button" disabled={busy} onClick={close}>{mode==="history"?"Close":"Cancel"}</button>{eligible&&mode!=="history"&&<button type="submit" className="primary" disabled={busy||loading||!ready||!(receiving>0)||receiving>balance||(mode==="partial"&&receiving>=balance)||date>today()}><CircleCheck size={16}/>{busy?"Recording…":mode==="full"?"Confirm received "+money(balance):"Save partial payment"}</button>}</footer>
+ </form></div>;
+}
+function WhatsAppDialog({invoice,client,close,onIssued}:{invoice:Invoice;client:Client;close:()=>void;onIssued:()=>Promise<void>}){
+ const [file,setFile]=useState<File|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(true),[shared,setShared]=useState(false),[busy,setBusy]=useState(false),[phone,setPhone]=useState(client.phone||invoice.client_snapshot.phone||"");
+ const name=invoice.invoice_number.replace(/[\r\n/\\]/g,"_")+".pdf";
+ useEffect(()=>{let alive=true;fetch("/api/invoices/"+invoice.id+"/pdf",{method:"POST"}).then(async r=>{if(!r.ok)throw Error("Unable to prepare the PDF.");const blob=await r.blob();if(!blob.size||!blob.type.includes("pdf"))throw Error("PDF file is missing or invalid.");if(alive)setFile(new File([blob],name,{type:"application/pdf"}));}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[invoice.id,name]);
+ let number=phone.replace(/\D/g,"");if(number.startsWith("00"))number=number.slice(2);else if(number.startsWith("0"))number="92"+number.slice(1);
+ const msg="Dear "+(client.contact_name||"Client")+", please find attached "+invoice.invoice_number+" from Catcore Solutions. Total: "+money(invoice.total)+".";
+ const validPhone=!number||/^\d{7,15}$/.test(number),chat="https://wa.me/"+number+"?text="+encodeURIComponent(msg);
+ const native=!!file&&typeof navigator!=="undefined"&&typeof navigator.share==="function"&&typeof navigator.canShare==="function"&&navigator.canShare({files:[file]});
+ const download=()=>{if(!file)return;const url=URL.createObjectURL(file),a=document.createElement("a");a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);};
+ const share=async()=>{if(!file||busy||!validPhone)return;setError("");if(native){try{setBusy(true);await navigator.share({files:[file],title:name,text:msg});setShared(true);}catch(e){if(!(e instanceof DOMException&&e.name==="AbortError"))setError("Native sharing is unavailable. Use Download PDF + open WhatsApp.");}finally{setBusy(false);}}else{window.open(chat,"_blank","noopener,noreferrer");download();setShared(true);}};
+ return <div className="overlay"><section className="modal small receipt-modal" role="dialog" aria-modal="true" aria-label="WhatsApp PDF"><button className="close" aria-label="Close WhatsApp" onClick={close} disabled={busy}><X/></button><h2>Send invoice on WhatsApp</h2><p>{client.company_name} · {client.contact_name}</p><div className="whatsapp-file"><FileText size={24}/><div><strong>{name}</strong><small>{loading?"Preparing PDF…":file?Math.ceil(file.size/1024)+" KB · Ready to share":"PDF unavailable"}</small></div></div><label>Recipient WhatsApp number (optional)<input type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="e.g. +92 ..."/></label>
+ <p className="fin-muted">{native?"Choose WhatsApp and the correct recipient in your phone's share menu, then tap Send.":"Download the ready PDF and open the chat together. Attach the downloaded PDF using the paperclip, then click Send."}</p>
+ {error&&<div role="alert" className="form-error">{error}</div>}
+ <button className="primary whatsapp-primary" disabled={!file||busy||!validPhone} onClick={share}><MessageCircle size={18}/>{loading?"Preparing PDF…":native?"Share PDF (choose WhatsApp)":"Download PDF + open WhatsApp"}</button>
+ {file&&<div className="fin-actions"><button className="fin-secondary" onClick={download}>Download PDF only</button>{validPhone&&<a className="fin-secondary" href={chat} target="_blank" rel="noopener noreferrer">Open WhatsApp chat</a>}</div>}
+ {shared&&<div className="fin-notice">PDF prepared. Confirm the correct recipient and press Send in WhatsApp.</div>}
+ <footer><button onClick={close} disabled={busy}>Close</button>{invoice.status==="Draft"&&shared&&<button className="primary" disabled={busy} onClick={async()=>{if(!confirm("Confirm that you actually sent this invoice on WhatsApp."))return;setBusy(true);try{await onIssued();}finally{setBusy(false);}}}>Mark issued after sending</button>}</footer>
+ </section></div>;
+}
 function EmailComposer({invoice,invoices,client,connected,close,onSent}:{invoice:Invoice;invoices:Invoice[];client:Client;connected:boolean;close:()=>void;onSent:(message:string)=>Promise<void>}){
  const billingMonth=(i:Invoice)=>{
    if(i.billing_period&&/^\d{4}-\d{2}$/.test(i.billing_period))return i.billing_period;
@@ -690,6 +722,7 @@ info@catcoresolutions.com`};
 }
 function Invoices({
   invoices,
+  initialFilter="All",
   duplicate,
   pdf,
   webView,
@@ -700,7 +733,7 @@ function Invoices({
   recordPayment,
   review,
 }: any) {
-  const [query,setQuery]=useState(""),[filter,setFilter]=useState("All");
+  const [query,setQuery]=useState(""),[filter,setFilter]=useState(initialFilter);
   const filtered=invoices.filter((i:Invoice)=>(filter==="All"||i.status===filter)&&[i.invoice_number,i.client_snapshot.company_name,...i.line_items.map(x=>x.description)].join(" ").toLowerCase().includes(query.toLowerCase()));
   return (
     <section>
@@ -741,18 +774,19 @@ function InvoiceTable({
               <small>{inv.line_items[0]?.description}</small>
             </span>
             <span>{String(inv.issue_date).slice(0, 10)}</span>
-            <strong>{money(inv.total)}</strong>
-            <div className="invoice-state"><em className={inv.status.toLowerCase()}>{inv.status==="Imported"?"Payment not recorded":inv.status==="Review"?"Needs invoice check":inv.status}</em>{inv.email_status==="Sent"&&<small>Email sent</small>}</div>
+            <div className="invoice-money"><strong>{money(inv.total)}</strong>{!["Draft","Cancelled","Review"].includes(inv.status)&&<><small>Received: {money(inv.paid_amount)}</small><small className={Number(inv.total)>Number(inv.paid_amount||0)?"due-money":"paid-money"}>Due: {money(Math.max(0,Number(inv.total)-Number(inv.paid_amount||0)))}</small></>}</div>
+            <div className="invoice-state"><em className={inv.status.toLowerCase()}>{inv.status==="Imported"?"Payment not recorded":inv.status==="Review"?"Needs invoice check":inv.status==="Sent"?"Issued · Awaiting payment":inv.status==="Paid"?"Received":inv.status==="Partially Paid"?"Partial payment":inv.status}</em>{inv.email_status==="Sent"&&<small>Email sent</small>}</div>
             {actions ? (
               <div className="row-actions">
-                {["Imported","Sent","Overdue","Partially Paid"].includes(inv.status)&&Number(inv.total)>Number(inv.paid_amount||0)&&<button className="action-payment" title="Record client payment" onClick={()=>actions.recordPayment(inv)}><ArrowDownLeft/><span>Record payment</span></button>}
+                {["Imported","Sent","Overdue","Partially Paid"].includes(inv.status)&&Number(inv.total)>Number(inv.paid_amount||0)&&<><button className="action-payment" title="Record the full remaining amount" onClick={()=>actions.recordPayment(inv,"full")}><CircleCheck/><span>Mark received</span></button><button className="action-partial" title="Record a partial payment" onClick={()=>actions.recordPayment(inv,"partial")}><ArrowDownLeft/><span>Partial payment</span></button></>}
+                {Number(inv.paid_amount||0)>0&&<button className="action-main" title="View actual recorded payments" onClick={()=>actions.recordPayment(inv,"history")}><Clock/><span>History</span></button>}
                 {inv.status==="Review"&&<button className="action-review" onClick={()=>actions.review(inv)}><AlertCircle/><span>Check invoice</span></button>}
-                {inv.status==="Draft"&&<button className="action-payment" title="Mark as sent only after issuing" onClick={()=>{if(confirm("Mark this invoice as issued? No email will be sent."))actions.status(inv,"Sent");}}><CircleCheck/><span>Mark sent</span></button>}
+                {inv.status==="Draft"&&<button className="action-payment" title="Mark as sent only after issuing" onClick={()=>{if(confirm("Mark this invoice as issued? No email will be sent."))actions.status(inv,"Sent");}}><CircleCheck/><span>Mark issued</span></button>}
                 <button className="action-main" title="Download invoice PDF" onClick={()=>actions.pdf(inv)}><Download/><span>PDF</span></button>
                 {!(["Review","Cancelled"].includes(inv.status))&&<button className="action-email" title="Preview and send invoice email" onClick={()=>actions.email(inv)}><Mail/><span>Email</span></button>}
+                {!["Review","Cancelled"].includes(inv.status)&&<button className="action-whatsapp" title="Share PDF on WhatsApp" onClick={()=>actions.whatsapp(inv)}><MessageCircle/><span>WhatsApp PDF</span></button>}
                 <details className="invoice-more"><summary aria-label="More invoice actions"><MoreHorizontal size={18}/><span>More</span></summary><div className="invoice-more-list">
                   <button title="Open web view" onClick={()=>actions.webView(inv)}><ExternalLink/><span>Web view</span></button>
-                  <button title="Open WhatsApp" onClick={()=>actions.whatsapp(inv)}><MessageCircle/><span>WhatsApp</span></button>
                   <button title="Copy client web link" onClick={()=>actions.copyLink(inv)}><Link2/><span>Copy link</span></button>
                   <button title="Duplicate" onClick={()=>actions.duplicate(inv)}><Copy/><span>Duplicate</span></button>
                   <button title="Revoke online link" onClick={async()=>{if(!confirm("Disable this invoice link and its QR code?"))return;const r=await fetch(`/api/invoices/${inv.id}/share`,{method:"DELETE"});alert(r.ok?"Online link revoked.":"Unable to revoke link.");}}><X/><span>Revoke link</span></button>
@@ -864,7 +898,7 @@ function SettingsView({ health }: { health: any }) {
         <MessageCircle />
         <span>
           <b>WhatsApp</b>
-          <small>Manual click-to-chat</small>
+          <small>Share PDF or download and open chat; send manually</small>
         </span>
         <em className="ok">Ready</em>
       </div>
