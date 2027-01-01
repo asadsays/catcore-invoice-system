@@ -10,8 +10,8 @@ export async function POST(req:Request){
   if(body.action==="templates"){
    if(!Array.isArray(body.templates)||body.templates.length>50)throw Error("Invalid recurring templates.");
    const templates=body.templates.map((t:any)=>({n:Number(t.legacy_number),label:string(t.label,160),start:month(t.start_month),day:Number(t.day),active:t.active===true}));
-   if(templates.some(t=>!Number.isInteger(t.n)||!Number.isInteger(t.day)||t.day<1||t.day>31))throw Error("Invalid template fields.");
-   const q=templates.map(t=>sql`INSERT INTO finance_recurring(source_invoice_id,label,active,start_month,day) SELECT id,${t.label},${t.active},${t.start},${t.day} FROM invoices WHERE source_key=${"sheet:"+t.n} AND status<>'Review' ON CONFLICT(source_invoice_id) DO NOTHING RETURNING id`);
+   if(templates.some((t:any)=>!Number.isInteger(t.n)||!Number.isInteger(t.day)||t.day<1||t.day>31))throw Error("Invalid template fields.");
+   const q=templates.map((t:any)=>sql`INSERT INTO finance_recurring(source_invoice_id,label,active,start_month,day) SELECT id,${t.label},${t.active},${t.start},${t.day} FROM invoices WHERE source_key=${"sheet:"+t.n} AND status<>'Review' ON CONFLICT(source_invoice_id) DO NOTHING RETURNING id`);
    const results=q.length?await sql.transaction(q):[];
    const imported=results.reduce((sum,r)=>sum+r.length,0);
    return NextResponse.json({imported,skipped:q.length-imported,errors:[]});
@@ -28,8 +28,8 @@ export async function POST(req:Request){
   if(body.action==="attach_batch"){
    if(!Array.isArray(body.documents)||body.documents.length>12)throw Error("Invalid PDF batch.");
    const docs=body.documents.map((d:any)=>({n:Number(d.legacy_number),pdf:String(d.pdf||"")}));
-   if(docs.some(d=>!Number.isInteger(d.n)||d.n<1||d.pdf.length>1400000||!/^JVBERi0[A-Za-z0-9+/=]+$/.test(d.pdf)))throw Error("Invalid original PDF.");
-   const operations=docs.map(d=>sql`INSERT INTO finance_original_pdfs(invoice_id,content_base64) SELECT id,${d.pdf} FROM invoices WHERE source_key=${"sheet:"+d.n} ON CONFLICT(invoice_id) DO NOTHING RETURNING invoice_id`);
+   if(docs.some((d:any)=>!Number.isInteger(d.n)||d.n<1||d.pdf.length>1400000||!/^JVBERi0[A-Za-z0-9+/=]+$/.test(d.pdf)))throw Error("Invalid original PDF.");
+   const operations=docs.map((d:any)=>sql`INSERT INTO finance_original_pdfs(invoice_id,content_base64) SELECT id,${d.pdf} FROM invoices WHERE source_key=${"sheet:"+d.n} ON CONFLICT(invoice_id) DO NOTHING RETURNING invoice_id`);
    const rows=operations.length?await sql.transaction(operations):[];
    const imported=rows.reduce((s,r)=>s+r.length,0);
    return NextResponse.json({imported,skipped:operations.length-imported,errors:[]});
