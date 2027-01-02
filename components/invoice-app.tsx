@@ -7,6 +7,7 @@ import FinanceWorkspace from "@/components/finance-workspace";
 import { calculateInvoice } from "@/lib/calculations";
 import {billingLabel,monthRange,normalizeBilling,validDate, type BillingInput} from "@/lib/billing";
 import {whatsappInvoiceMessage,whatsappChatUrl} from "@/lib/invoice-sharing";
+import {revisionAmounts,invoiceFilename,issuedRevisionLabel} from "@/lib/invoice-revision";
 import {isActiveInvoice,isOpeningInvoice,emailSent} from "@/lib/report-scope";
 import {CATCORE_NTN,clientNtn,contactEmails,contactPhones,emailRecipients,emailValid,normalizeWhatsApp,phoneValid} from "@/lib/client-contacts";
 import {
@@ -90,6 +91,10 @@ type Invoice = {
   can_edit?: boolean;
   edit_version?: string;
   revision_count?: number;
+  can_revise_discount?: boolean;
+  revision_discount?: number|string;
+  issued_revision?: number;
+  revised_at?: string;
   review_note?: string;
   email_status?: string;
   notes: string;
@@ -160,6 +165,7 @@ export default function InvoiceApp() {
     [command, setCommand] = useState("");
   const [editingInvoice,setEditingInvoice]=useState<Invoice|null>(null);
   const [detailInvoiceId,setDetailInvoiceId]=useState<string|null>(null);
+  const [revisionInvoice,setRevisionInvoice]=useState<Invoice|null>(null);
   const detailInvoice=data?.invoices.find(i=>String(i.id)===detailInvoiceId);
   const openDetails=(invoice:Invoice)=>setDetailInvoiceId(String(invoice.id));
   const [invoiceFilter,setInvoiceFilter]=useState("All"),[invoiceQuery,setInvoiceQuery]=useState(""),[receiptInvoice,setReceiptInvoice]=useState<{invoice:Invoice;mode:"full"|"partial"|"history"}|null>(null),[whatsappInvoice,setWhatsappInvoice]=useState<Invoice|null>(null);
@@ -356,7 +362,7 @@ export default function InvoiceApp() {
       const url = URL.createObjectURL(await r.blob());
       const a = document.createElement("a");
       a.href = url;
-      a.download = inv.invoice_number + ".pdf";
+      a.download = invoiceFilename(inv);
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (e) {
@@ -511,9 +517,10 @@ export default function InvoiceApp() {
         ) : null}
       </main>
       {mobileMenu&&<div className="overlay finance-mobile-menu-overlay" onClick={()=>setMobileMenu(false)}><section className="modal finance-mobile-menu" role="dialog" aria-modal="true" aria-label="All finance sections" onClick={e=>e.stopPropagation()}><header><h2>More sections</h2><button aria-label="Close navigation" onClick={()=>setMobileMenu(false)}><X size={22}/></button></header><nav aria-label="All finance sections"><div className="side-group more-primary">{renderNav(primaryItems)}</div>{groups.map((g,i)=><div className="side-group" key={i}>{g.label&&<span className="side-group-label">{g.label}</span>}{renderNav(g.items)}</div>)}</nav></section></div>}
-      {detailInvoice&&!dialog&&!receiptInvoice&&!whatsappInvoice&&!emailInvoice&&!reviewInvoice?<InvoiceDetails key={detailInvoice.id} invoice={detailInvoice}
-        close={()=>setDetailInvoiceId(null)} edit={()=>editDraft(detailInvoice)} download={()=>void pdf(detailInvoice)}
+      {detailInvoice&&!dialog&&!receiptInvoice&&!whatsappInvoice&&!emailInvoice&&!reviewInvoice&&!revisionInvoice?<InvoiceDetails key={detailInvoice.id} invoice={detailInvoice}
+        close={()=>setDetailInvoiceId(null)} edit={()=>editDraft(detailInvoice)} revise={()=>setRevisionInvoice(detailInvoice)} download={()=>void pdf(detailInvoice)}
         onEmail={()=>email(detailInvoice)} onWhatsApp={()=>whatsapp(detailInvoice)} onWebView={()=>webView(detailInvoice)} onCopyLink={()=>copyLink(detailInvoice)} onStatus={value=>status(detailInvoice,value)} onDuplicate={()=>{setDetailInvoiceId(null);duplicate(detailInvoice);}}/>:null}
+      {revisionInvoice&&<DiscountRevisionDialog key={revisionInvoice.id+revisionInvoice.edit_version} invoice={revisionInvoice} close={()=>setRevisionInvoice(null)} onSaved={async(message)=>{setRevisionInvoice(null);setNotice(message);await load(true);}}/>}
       {receiptInvoice?<ReceiptDialog key={receiptInvoice.invoice.id+receiptInvoice.mode} invoice={receiptInvoice.invoice} initialMode={receiptInvoice.mode} close={()=>setReceiptInvoice(null)} onSaved={async(message)=>{setReceiptInvoice(null);setNotice(message);await load(true);}}/>:null}
       {whatsappInvoice&&data?<WhatsAppDialog key={whatsappInvoice.id} invoice={whatsappInvoice} client={data.clients.find(c=>String(c.id)===String(whatsappInvoice.client_id))||whatsappInvoice.client_snapshot} close={()=>setWhatsappInvoice(null)} onIssued={async()=>{if(await status(whatsappInvoice,"Sent")){setWhatsappInvoice(null);setNotice("Invoice marked issued. Record payments when they arrive.");}}}/>:null}
       {emailInvoice && data ? <EmailComposer key={emailInvoice.id} invoice={emailInvoice} invoices={data.invoices} client={data.clients.find(c=>String(c.id)===String(emailInvoice.client_id))||emailInvoice.client_snapshot} connected={health.email&&health.sender} close={()=>setEmailInvoice(null)} onSent={async(message)=>{setEmailInvoice(null);setNotice(message);await load(true);}}/>:null}
@@ -703,19 +710,19 @@ function ReceiptDialog({invoice,initialMode,close,onSaved}:{invoice:Invoice;init
 function WhatsAppDialog({invoice,client,close,onIssued}:{invoice:Invoice;client:Client;close:()=>void;onIssued:()=>Promise<void>}){
  const savedPhones=contactPhones(client);
  const [file,setFile]=useState<File|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(true),[shared,setShared]=useState(false),[busy,setBusy]=useState(false),[phone,setPhone]=useState(savedPhones[0]||"");
- const name=invoice.invoice_number.replace(/[\r\n/\\]/g,"_")+".pdf",pdfHref="/api/invoices/"+invoice.id+"/pdf";
+ const name=invoiceFilename(invoice),pdfHref="/api/invoices/"+invoice.id+"/pdf";
  const [link,setLink]=useState(""),[linkError,setLinkError]=useState(""),[linkAttempt,setLinkAttempt]=useState(0),[copied,setCopied]=useState(false);
  useEffect(()=>{let alive=true;setLink("");setLinkError("");fetch("/api/invoices/"+invoice.id+"/share",{method:"POST"}).then(async r=>{const j=await r.json();if(!r.ok||!j.url&&!j.path)throw Error(j.error||"Could not prepare the online invoice link.");const url=j.url||new URL(j.path,window.location.origin).href;if(alive)setLink(url);}).catch(e=>{if(alive)setLinkError(e instanceof Error?e.message:"Could not create invoice link.");});return()=>{alive=false;};},[invoice.id,linkAttempt]);
  useEffect(()=>{let alive=true;fetch(pdfHref,{method:"POST"}).then(async r=>{if(!r.ok)throw Error("Unable to prepare PDF. Try Download PDF below.");const blob=await r.blob();if(!blob.size||!blob.type.includes("pdf"))throw Error("PDF file is missing or invalid.");if(alive)setFile(new File([blob],name,{type:"application/pdf"}));}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[pdfHref,name]);
  const number=normalizeWhatsApp(phone),validPhone=!phone.trim()||phoneValid(phone);
  const mobile=typeof navigator!=="undefined"&&(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Macintosh/i.test(navigator.userAgent)&&navigator.maxTouchPoints>1));
- const message=link?whatsappInvoiceMessage(client.contact_name,invoice.invoice_number,money(invoice.total),link):"";
+ const message=link?whatsappInvoiceMessage(client.contact_name,invoice.invoice_number,money(invoice.total),link,Number(invoice.issued_revision||0)):"";
  const chat=message&&validPhone?whatsappChatUrl(number,mobile,message):"";
  const copyMessage=async()=>{if(!message)return;try{await navigator.clipboard.writeText(message);setCopied(true);}catch{setError("Could not copy automatically. Select and copy the message preview.");}};
  const native=!!file&&typeof navigator!=="undefined"&&typeof navigator.share==="function"&&typeof navigator.canShare==="function"&&navigator.canShare({files:[file]});
  const download=()=>{const a=document.createElement("a");a.href=pdfHref;a.download=name;a.style.display="none";document.body.appendChild(a);a.click();a.remove();setShared(true);};
  const share=async()=>{if(!file||busy||!native||!message)return;setError("");try{setBusy(true);await navigator.share({files:[file],text:message});setShared(true);}catch(e){if(!(e instanceof DOMException&&e.name==="AbortError"))setError("File sharing is unavailable. Use Download PDF and Open WhatsApp below.");}finally{setBusy(false);}};
- return <div className="overlay"><section className="modal small receipt-modal" role="dialog" aria-modal="true" aria-label="WhatsApp PDF"><button className="close" aria-label="Close WhatsApp" onClick={close} disabled={busy}><X/></button><h2>Send invoice on WhatsApp</h2><p>{client.company_name} · {client.contact_name}</p>
+ return <div className="overlay"><section className="modal small receipt-modal" role="dialog" aria-modal="true" aria-label="WhatsApp PDF"><button className="close" aria-label="Close WhatsApp" onClick={close} disabled={busy}><X/></button><h2>{Number(invoice.issued_revision||0)>0?"Send revised invoice":"Send invoice"} on WhatsApp</h2><p>{client.company_name} · {client.contact_name}</p>
  <div className="whatsapp-file"><FileText size={24}/><div><strong>{name}</strong><small>{loading?"Preparing PDF…":file?Math.ceil(file.size/1024)+" KB · PDF ready":"Use Download PDF to retry"}</small></div></div>
  {savedPhones.length>1&&<label>Choose saved WhatsApp number<select value={savedPhones.includes(phone)?phone:""} onChange={e=>setPhone(e.target.value)}>{savedPhones.map((p,i)=><option key={p} value={p}>{p}{i===0?" (Primary)":""}</option>)}<option value="">Enter another number / choose chat</option></select></label>}
  <label>Recipient WhatsApp number (optional)<input type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="e.g. +92 300 1234567"/></label>
@@ -748,12 +755,12 @@ function EmailComposer({invoice,invoices,client,connected,close,onSent}:{invoice
  const group=invoices.filter(i=>String(i.client_id)===String(invoice.client_id)&&isActiveInvoice(i)===isActiveInvoice(invoice)&&billingMonth(i)===period&&!["Cancelled","Review"].includes(i.status)).sort((a,b)=>a.invoice_number.localeCompare(b.invoice_number));
  const make=(ids:string[])=>{
    const selected=group.filter(i=>ids.includes(String(i.id))),total=selected.reduce((n,i)=>n+Number(i.total),0);
-   const multi=selected.length>1;
-   return {subject:"Catcore Solutions | "+(multi?"Invoices — "+client.company_name:invoice.invoice_number),body:`Dear ${client.contact_name||"Client"},
+   const multi=selected.length>1,revised=selected.some(i=>Number(i.issued_revision||0)>0);
+   return {subject:"Catcore Solutions | "+(revised?"Revised ":"")+(multi?"Invoices — "+client.company_name:invoice.invoice_number),body:`Dear ${client.contact_name||"Client"},
 
-Please find attached ${multi?"the following invoices":"your invoice"} from Catcore Solutions:
+Please find attached ${multi?"the following invoices":revised?"your revised invoice":"your invoice"} from Catcore Solutions.${revised?" Please use any revised invoice in place of its previous version.":""}
 
-${selected.map(i=>i.invoice_number+" — "+i.line_items.map(l=>l.description+(l.billing?" ("+billingLabel(l.billing)+")":"")).join(", ")+" — "+money(i.total)).join("\n")}
+${selected.map(i=>i.invoice_number+(Number(i.issued_revision||0)>0?" (Revised "+i.issued_revision+")":"")+" — "+i.line_items.map(l=>l.description+(l.billing?" ("+billingLabel(l.billing)+")":"")).join(", ")+" — "+money(i.total)).join("\n")}
 
 Total invoice amount: ${money(total)}.
 
@@ -769,7 +776,7 @@ info@catcoresolutions.com`};
  const toggleRecipient=(email:string,checked:boolean)=>{const list=checked?emailRecipients([...recipients,email]):recipients.filter(x=>x.toLowerCase()!==email.toLowerCase());setTo(list.join(", "));};
  const setAttachments=(ids:string[])=>{setSelected(ids);const m=make(ids);setSubject(m.subject);setBody(m.body);};
  const send=async(e:React.FormEvent)=>{e.preventDefault();if(sending||!selected.length||!connected)return;if(!recipients.length||recipients.length>10||recipients.some(x=>!emailValid(x))){setError("Enter 1–10 valid recipient emails.");return;}setSending(true);setError("");try{
-  const r=await fetch("/api/invoices/email",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({invoice_ids:selected,to:recipients,subject,body})});
+  const r=await fetch("/api/invoices/email",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({invoice_ids:selected,expected_versions:Object.fromEntries(group.filter(i=>selected.includes(String(i.id))).map(i=>[String(i.id),i.edit_version])),to:recipients,subject,body})});
   const j=await r.json();if(!r.ok||!j.sent)throw Error(j.error||"No send confirmation was received.");
   let message=j.message||("Email accepted for delivery with "+j.count+" PDF attachment"+(j.count===1?"":"s")+".");
   if(saveTo&&client.id){try{const all=emailRecipients([...savedEmails,...recipients]);const cr=await fetch("/api/clients",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({...client,email:all[0]||"",additional_emails:all.slice(1),ntn:clientNtn(client.ntn)})});if(!cr.ok)message+=" Recipient could not be saved to the client profile.";}catch{message+=" Recipient could not be saved to the client profile."}}
@@ -784,7 +791,7 @@ info@catcoresolutions.com`};
  <small className="mail-hint">{savedEmails.length?"Select the recipients above, or enter additional emails separated by commas.":"No email saved. Enter one or more correct billing emails, separated by commas."}</small>
  <label className="mail-check"><input type="checkbox" checked={saveTo} onChange={e=>setSaveTo(e.target.checked)}/> Save new recipient email(s) to this client profile</label>
  <section className="mail-attachments"><div className="fin-head"><h3>PDF attachments ({selected.length})</h3>{group.length>1&&<button type="button" className="fin-secondary" onClick={()=>setAttachments(group.map(i=>String(i.id)))}>Select all {group.length} invoices for {period}</button>}</div>
- {group.map(i=><label className="mail-check attachment" key={i.id}><input type="checkbox" checked={selected.includes(String(i.id))} onChange={e=>setAttachments(e.target.checked?[...selected,String(i.id)]:selected.filter(x=>x!==String(i.id)))}/><span><strong>{i.invoice_number}.pdf</strong><small>{i.line_items.map(l=>l.description+(l.billing?" ("+billingLabel(l.billing)+")":"")).join(", ")}</small></span><b>{money(i.total)}</b></label>)}
+ {group.map(i=><label className="mail-check attachment" key={i.id}><input type="checkbox" checked={selected.includes(String(i.id))} onChange={e=>setAttachments(e.target.checked?[...selected,String(i.id)]:selected.filter(x=>x!==String(i.id)))}/><span><strong>{invoiceFilename(i)}</strong><small>{i.line_items.map(l=>l.description+(l.billing?" ("+billingLabel(l.billing)+")":"")).join(", ")}</small></span><b>{money(i.total)}</b></label>)}
  <p>Only checked invoices for billing period {period} will be attached.</p></section>
  <label>Subject<input required maxLength={250} value={subject} onChange={e=>setSubject(e.target.value)}/></label>
  <label>Email body<textarea required rows={10} maxLength={12000} value={body} onChange={e=>setBody(e.target.value)}/></label>
@@ -848,14 +855,14 @@ function InvoiceTable({
       {invoices.length ? (
         invoices.map((inv) => (
           <div className={"tr " + (actions ? "with-actions" : "")} key={inv.id}>
-            <b><button type="button" className="invoice-number-button" title="Open invoice details and preview" onClick={()=>openDetails(inv)}>{inv.invoice_number}<ChevronRight size={14}/></button>{isOpeningInvoice(inv)&&<small className="opening-invoice">Opening</small>}{Number(inv.revision_count||0)>0&&<small>Revised · {inv.revision_count}</small>}</b>
+            <b><button type="button" className="invoice-number-button" title="Open invoice details and preview" onClick={()=>openDetails(inv)}>{inv.invoice_number}<ChevronRight size={14}/></button>{isOpeningInvoice(inv)&&<small className="opening-invoice">Opening</small>}{Number(inv.revision_count||0)>0&&<small>{issuedRevisionLabel(inv)||("Edited · "+inv.revision_count)}</small>}</b>
             <span>
               {inv.client_snapshot.company_name}
               <small>{inv.line_items[0]?.description}</small>{inv.line_items[0]?.billing&&<small>{billingLabel(inv.line_items[0].billing)}</small>}
             </span>
             <span>{String(inv.issue_date).slice(0, 10)}</span>
             <div className="invoice-money"><strong>{money(inv.total)}</strong>{!["Draft","Cancelled","Review"].includes(inv.status)&&<><small>Received: {money(inv.paid_amount)}</small><small className={Number(inv.total)>Number(inv.paid_amount||0)?"due-money":"paid-money"}>Due: {money(Math.max(0,Number(inv.total)-Number(inv.paid_amount||0)))}</small></>}</div>
-            <div className="invoice-state"><em className={inv.status.toLowerCase()}>{inv.status==="Imported"?"Payment not recorded":inv.status==="Review"?"Needs invoice check":inv.status==="Sent"?"Issued · Awaiting payment":inv.status==="Paid"?"Received":inv.status==="Partially Paid"?"Partial payment":inv.status}</em>{emailSent(inv)?<small className="email-sent">Email sent</small>:!["Review","Cancelled"].includes(inv.status)?<small className="email-pending">Email pending</small>:null}</div>
+            <div className="invoice-state"><em className={inv.status.toLowerCase()}>{inv.status==="Imported"?"Payment not recorded":inv.status==="Review"?"Needs invoice check":inv.status==="Sent"?"Issued · Awaiting payment":inv.status==="Paid"?"Received":inv.status==="Partially Paid"?"Partial payment":inv.status}</em>{emailSent(inv)?<small className="email-sent">Email sent</small>:!["Review","Cancelled"].includes(inv.status)?<small className="email-pending">{Number(inv.issued_revision||0)>0?"Revised · resend pending":"Email pending"}</small>:null}</div>
             {actions ? (
               <div className="row-actions">
                 {["Imported","Sent","Overdue","Partially Paid"].includes(inv.status)&&Number(inv.total)>Number(inv.paid_amount||0)&&<><button className="action-payment" title="Record the full remaining amount" onClick={()=>actions.recordPayment(inv,"full")}><CircleCheck/><span>Mark received</span></button><button className="action-partial" title="Record a partial payment" onClick={()=>actions.recordPayment(inv,"partial")}><ArrowDownLeft/><span>Partial payment</span></button></>}
@@ -877,8 +884,28 @@ function InvoiceTable({
     </div>
   );
 }
-function InvoiceDetails({invoice,close,edit,download,onEmail,onWhatsApp,onDuplicate,onWebView,onCopyLink,onStatus}:{invoice:Invoice;close:()=>void;edit:()=>void;download:()=>void;onEmail:()=>void;onWhatsApp:()=>void;onDuplicate:()=>void;onWebView:()=>void;onCopyLink:()=>void;onStatus:(value:string)=>void}) {
-  const [tab,setTab]=useState<"preview"|"pdf"|"original">("preview");
+function DiscountRevisionDialog({invoice,close,onSaved}:{invoice:Invoice;close:()=>void;onSaved:(message:string)=>Promise<void>}){
+ const [mode,setMode]=useState<"final"|"discount">("final"),[value,setValue]=useState(""),[reason,setReason]=useState("One-time client discount"),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ let amounts:ReturnType<typeof revisionAmounts>|null=null;let invalid="";
+ if(value){try{amounts=revisionAmounts(invoice.total,value,mode);}catch(e){invalid=e instanceof Error?e.message:"Invalid discount.";}}
+ const save=async(e:React.FormEvent)=>{e.preventDefault();if(!amounts||!confirmed||busy||!reason.trim())return;setBusy(true);setError("");try{const response=await fetch("/api/invoices/"+invoice.id+"/revision",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({final_total:amounts.final.toFixed(2),reason:reason.trim(),expected_edit_version:invoice.edit_version,confirm:true})});const j=await response.json();if(!response.ok)throw Error(j.error||"Unable to save revision.");await onSaved(j.invoice.invoice_number+" revised to "+money(j.invoice.total)+". Download or resend the revised invoice when ready.");}catch(e){setError(e instanceof Error?e.message:"Unable to save revision.");}finally{setBusy(false);}};
+ return <div className="overlay"><form className="modal small receipt-modal discount-revision-modal" role="dialog" aria-modal="true" aria-label="Revise issued invoice" onSubmit={save}>
+  <button className="close" type="button" aria-label="Close revision" disabled={busy} onClick={close}><X/></button><h2>Revise issued invoice</h2><p>{invoice.invoice_number} · {invoice.client_snapshot.company_name}</p>
+  <div className="receipt-totals"><div><span>Current payable</span><strong>{money(invoice.total)}</strong></div><div><span>Additional discount</span><strong>{amounts?money(amounts.discount):"—"}</strong></div><div><span>Revised payable</span><strong className="due-money">{amounts?money(amounts.final):"—"}</strong></div></div>
+  <div className="receipt-mode"><button type="button" className={mode==="final"?"selected":""} onClick={()=>{setMode("final");setValue("");setConfirmed(false);}}>Set final payable</button><button type="button" className={mode==="discount"?"selected":""} onClick={()=>{setMode("discount");setValue("");setConfirmed(false);}}>Enter discount</button></div>
+  <label>{mode==="final"?"New final payable (PKR)":"Additional discount (PKR)"}<input aria-label={mode==="final"?"New final payable (PKR)":"Additional discount (PKR)"} type="number" min="0.01" max={Math.max(0,Number(invoice.total)-0.01)} step=".01" value={value} required onChange={e=>{setValue(e.target.value);setConfirmed(false);}} placeholder={mode==="final"?"e.g. 30000":"e.g. 8709.68"}/></label>
+  {invalid&&<div className="form-error" role="alert">{invalid}</div>}
+  <label>Reason for revision<input value={reason} onChange={e=>setReason(e.target.value)} maxLength={500} required/></label>
+  <p className="fin-muted">The number stays the same. The previous version is archived, email status becomes resend pending, and the regular monthly retainer is unchanged. No email or payment is sent.</p>
+  <label className="mail-check"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)} required/><span>I confirm the revised amount and one-time discount.</span></label>
+  {error&&<div className="form-error" role="alert">{error}</div>}
+  <footer><button type="button" onClick={close} disabled={busy}>Cancel</button><button type="submit" className="primary" disabled={!amounts||!confirmed||busy||!reason.trim()}><CircleCheck size={16}/>{busy?"Saving…":"Save revised invoice"}</button></footer>
+ </form></div>;
+}
+function InvoiceDetails({invoice,close,edit,revise,download,onEmail,onWhatsApp,onDuplicate,onWebView,onCopyLink,onStatus}:{invoice:Invoice;close:()=>void;edit:()=>void;revise:()=>void;download:()=>void;onEmail:()=>void;onWhatsApp:()=>void;onDuplicate:()=>void;onWebView:()=>void;onCopyLink:()=>void;onStatus:(value:string)=>void}) {
+  const [tab,setTab]=useState<"preview"|"pdf"|"original"|"history">("preview");
+  const [history,setHistory]=useState<any[]>([]),[historyLoading,setHistoryLoading]=useState(false),[historyError,setHistoryError]=useState("");
+  useEffect(()=>{if(tab!=="history")return;const controller=new AbortController();setHistoryLoading(true);setHistoryError("");fetch("/api/invoices/"+invoice.id+"/revision",{cache:"no-store",signal:controller.signal}).then(async r=>{const j=await r.json();if(!r.ok)throw Error(j.error);setHistory(j.history||[]);}).catch(e=>{if(e.name!=="AbortError")setHistoryError(e.message);}).finally(()=>{if(!controller.signal.aborted)setHistoryLoading(false);});return ()=>controller.abort();},[tab,invoice.id,invoice.edit_version]);
   const [banks,setBanks]=useState<Bank[]>([]);
   const [bankError,setBankError]=useState("");
   const [pdfUrl,setPdfUrl]=useState("");
@@ -913,7 +940,7 @@ function InvoiceDetails({invoice,close,edit,download,onEmail,onWhatsApp,onDuplic
   },[]);
   useEffect(()=>{
     setPdfUrl("");setPdfError("");
-    if(tab==="preview")return;
+    if(tab==="preview"||tab==="history")return;
     const controller=new AbortController();let url="";
     fetch("/api/invoices/"+invoice.id+"/pdf?preview=1"+(tab==="original"?"&original=1":""),{cache:"no-store",signal:controller.signal}).then(async r=>{
       if(!r.ok){const error=await r.json().catch(()=>({}));throw Error(error.error||"Unable to open PDF preview.");}
@@ -935,10 +962,10 @@ function InvoiceDetails({invoice,close,edit,download,onEmail,onWhatsApp,onDuplic
       <div><span>Invoice total</span><strong>{money(invoice.total)}</strong></div>
       <div><span>Received</span><strong>{money(invoice.paid_amount)}</strong></div>
       <div><span>{historical?"Status":"Balance"}</span><strong>{historical?statusText:money(balance)}</strong></div>
-      <div><span>Delivery status</span><strong>{emailSent(invoice)?"Email sent":statusText}</strong>{Number(invoice.revision_count||0)>0&&<small>Revised · {invoice.revision_count}</small>}</div>
+      <div><span>Delivery status</span><strong>{emailSent(invoice)?"Email sent":Number(invoice.issued_revision||0)>0?"Revised · resend pending":statusText}</strong>{Number(invoice.revision_count||0)>0&&<small>{issuedRevisionLabel(invoice)||("Edited · "+invoice.revision_count)}</small>}</div>
     </div>
     <div className="invoice-detail-actions">
-      <button className="primary" onClick={edit} disabled={locked}><FileText size={17}/>Edit invoice</button>
+      {invoice.can_revise_discount?<button className="primary" onClick={revise}><FileText size={17}/>Revise / apply discount</button>:<button className="primary" onClick={edit} disabled={locked}><FileText size={17}/>Edit invoice</button>}
       <button className="fin-secondary" onClick={download}><Download size={16}/>Download PDF</button>
       {!historical&&<><button className="fin-secondary" onClick={onEmail}><Mail size={16}/>Email</button><button className="fin-secondary" onClick={onWhatsApp}><MessageCircle size={16}/>WhatsApp</button></>}
       <button className="fin-secondary" onClick={onDuplicate}><Copy size={16}/>Duplicate as draft</button>
@@ -949,14 +976,15 @@ function InvoiceDetails({invoice,close,edit,download,onEmail,onWhatsApp,onDuplic
       <button className="fin-secondary" onClick={async()=>{if(!confirm("Disable this invoice link and its QR code?"))return;const r=await fetch(`/api/invoices/${invoice.id}/share`,{method:"DELETE"});alert(r.ok?"Online link revoked.":"Unable to revoke link.");}}><X size={16}/>Revoke link</button>
       {invoice.status!=="Review"&&<label>Change status <select aria-label={"Change status for "+invoice.invoice_number} value={invoice.status} onChange={e=>onStatus(e.target.value)}>{["Draft","Sent","Paid","Partially Paid","Imported","Review","Overdue","Cancelled"].filter(v=>v!=="Draft"||invoice.status==="Draft").map(v=><option key={v} value={v}>{v==="Imported"?"Payment not recorded":v==="Review"?"Needs invoice check":v}</option>)}</select></label>}
     </div></details>
-    {locked&&<p className="invoice-lock-note"><AlertCircle size={16}/><span>Editing is unavailable for issued, paid or otherwise locked invoices. Create a corrected draft if a replacement is needed; the original stays in history.</span></p>}
+    {locked&&<p className="invoice-lock-note"><AlertCircle size={16}/><span>{invoice.can_revise_discount?"This invoice has been issued. Apply a one-time discount as a revision; the previous version is preserved.":"Direct editing is unavailable for issued, paid or otherwise locked invoices. The original stays in history."}</span></p>}
     <div className="invoice-detail-tabs" role="group" aria-label="Invoice preview format">
       <button aria-pressed={tab==="preview"} onClick={()=>setTab("preview")}>Invoice preview</button>
       <button aria-pressed={tab==="pdf"} onClick={()=>setTab("pdf")}>PDF preview</button>
+      {Number(invoice.revision_count||0)>0&&<button aria-pressed={tab==="history"} onClick={()=>setTab("history")}>Revision history</button>}
       {invoice.has_original_pdf&&<button aria-pressed={tab==="original"} onClick={()=>setTab("original")}>Original archived PDF</button>}
     </div>
     <div className="invoice-detail-paper">
-      {tab==="preview"?<>{bankError&&<p role="alert" className="fin-error">{bankError}</p>}<OnlineInvoice invoice={invoice} banks={banks} preview/></>:pdfError?<p role="alert" className="fin-error">{pdfError}</p>:!pdfUrl?<div className="invoice-detail-loading"><RefreshCw className="spin" size={18}/>Preparing PDF preview…</div>:<><iframe key={pdfUrl} src={pdfUrl+"#toolbar=0"} title={tab==="original"?"Original archived PDF":"Invoice PDF preview"}/><a className="invoice-pdf-open" href={pdfUrl} target="_blank" rel="noreferrer">Open PDF separately <ExternalLink size={14}/></a></>}
+      {tab==="history"?<div className="revision-history"><h3>Invoice revision history</h3>{historyLoading?<p>Loading history…</p>:historyError?<p role="alert" className="fin-error">{historyError}</p>:history.length?history.map(h=><article key={h.id} className="history-event"><strong>{Number(h.issued_revision||0)>0?"Issued revision "+h.issued_revision:"Previous invoice edit"}</strong><small>{String(h.created_at).slice(0,10)} · {h.reason}</small><div className="history-change"><span>Previous total</span><b>{money(h.previous_total)}</b></div><div className="history-change"><span>Revised total</span><b>{money(h.revised_total)}</b></div><a className="fin-secondary" href={"/api/invoices/"+invoice.id+"/revision/"+h.id+"/pdf"} target="_blank" rel="noreferrer">View superseded PDF</a></article>):<p>No revision history is available.</p>}</div>:tab==="preview"?<>{bankError&&<p role="alert" className="fin-error">{bankError}</p>}<OnlineInvoice invoice={invoice} banks={banks} preview/></>:pdfError?<p role="alert" className="fin-error">{pdfError}</p>:!pdfUrl?<div className="invoice-detail-loading"><RefreshCw className="spin" size={18}/>Preparing PDF preview…</div>:<><iframe key={pdfUrl} src={pdfUrl+"#toolbar=0"} title={tab==="original"?"Original archived PDF":"Invoice PDF preview"}/><a className="invoice-pdf-open" href={pdfUrl} target="_blank" rel="noreferrer">Open PDF separately <ExternalLink size={14}/></a></>}
     </div>
   </section></div>;
 }

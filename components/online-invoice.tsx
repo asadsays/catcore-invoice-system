@@ -38,10 +38,11 @@ export default function OnlineInvoice({
       <article>
         <div className="online-top">
           <div>
-            <h1>Invoice</h1>
+            <h1>{Number(invoice.issued_revision||0)>0?"Revised Invoice":"Invoice"}</h1>
             <p>{invoice.invoice_number}</p>
             <p>Issued {invoiceDateLabel(invoice.issue_date)}</p>
             <p>Due {invoiceDateLabel(invoice.due_date)}</p>
+            {Number(invoice.issued_revision||0)>0&&<p className="revised-invoice-label">Revision {invoice.issued_revision} · {invoiceDateLabel(invoice.revised_at)} · Supersedes previous version</p>}
           </div>
           <Image
             src={logo}
@@ -111,6 +112,7 @@ export default function OnlineInvoice({
               Delivery <b>{money(invoice.delivery)}</b>
             </p>
           ) : null}
+          {Number(invoice.revision_discount||0)>0&&<p>One-time discount <b>-{money(invoice.revision_discount)}</b></p>}
           <h2>
             Total payable <b>{money(invoice.total)}</b>
           </h2>

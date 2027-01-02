@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { Resend } from "resend";
+import {invoiceFilename} from "@/lib/invoice-revision";
+import {financeSchema} from "@/lib/finance";
 import { invoicePdf } from "@/lib/invoice-pdf";
 import { getBanks } from "@/lib/payments";
 import { invoiceLink } from "@/lib/invoice-link";
@@ -30,9 +32,9 @@ export async function POST(
         { status: 503 },
       );
     const { id } = await params;
-    await ensureSchema();
+    await financeSchema();
     const sql = getSql();
-    const inv = first<any>(await sql`SELECT * FROM invoices WHERE id=${id}`);
+    const inv = first<any>(await sql`SELECT *,updated_at::text edit_version FROM invoices WHERE id=${id}`);
     if (!inv)
       return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
     const current=first<any>(await sql`SELECT email,contact_name FROM clients WHERE id=${inv.client_id}`);
@@ -47,11 +49,11 @@ export async function POST(
       from: process.env.INVOICE_FROM_EMAIL,
       to: client.email,
       replyTo: "info@catcoresolutions.com",
-      subject: `Catcore Solutions Invoice ${inv.invoice_number}`,
-      html: `<div style="font-family:Arial;color:#111;max-width:600px"><h2 style="color:#079db7">Catcore Solutions</h2><p>Dear ${escapeHtml(client.contact_name)},</p><p>Please find invoice <b>${escapeHtml(inv.invoice_number)}</b> attached as a PDF.</p><p style="font-size:24px"><b>PKR ${Number(inv.total).toLocaleString("en-PK")}</b></p><p>Issue date: ${escapeHtml(inv.issue_date)}<br>Due date: ${escapeHtml(inv.due_date || "-")}</p><p>For questions or payment confirmation, reply to this email.</p></div>`,
+      subject: `Catcore Solutions ${Number(inv.issued_revision||0)>0?"Revised Invoice":"Invoice"} ${inv.invoice_number}`,
+      html: `<div style="font-family:Arial;color:#111;max-width:600px"><h2 style="color:#079db7">Catcore Solutions</h2><p>Dear ${escapeHtml(client.contact_name)},</p><p>Please find ${Number(inv.issued_revision||0)>0?"the revised invoice (supersedes the previous version)":"invoice"} <b>${escapeHtml(inv.invoice_number)}</b> attached as a PDF.</p><p style="font-size:24px"><b>PKR ${Number(inv.total).toLocaleString("en-PK")}</b></p><p>Issue date: ${escapeHtml(inv.issue_date)}<br>Due date: ${escapeHtml(inv.due_date || "-")}</p><p>For questions or payment confirmation, reply to this email.</p></div>`,
       attachments: [
         {
-          filename: `${inv.invoice_number}.pdf`,
+          filename: invoiceFilename(inv),
           content: await invoicePdf(
             inv,
             await getBanks(),
@@ -65,7 +67,7 @@ export async function POST(
         { error: result.error.message },
         { status: 400 },
       );
-    await sql`UPDATE invoices SET email_status='Sent',status=CASE WHEN status='Draft' THEN 'Sent' ELSE status END WHERE id=${id}`;
+    await sql`UPDATE invoices SET email_status='Sent',status=CASE WHEN status='Draft' THEN 'Sent' ELSE status END,updated_at=NOW() WHERE id=${id} AND updated_at::text=${inv.edit_version}`;
     return NextResponse.json({ sent: true, id: result.data?.id });
   } catch (error) {
     console.error("[invoice email]", error);

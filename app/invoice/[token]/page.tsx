@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { getSql } from "@/lib/db";
 import { getBanks, paymentSchema } from "@/lib/payments";
 import OnlineInvoice from "@/components/online-invoice";
+import {financeSchema} from "@/lib/finance";
 import {publicClient} from "@/lib/client-contacts";
 export const dynamic = "force-dynamic";
 export const metadata = {
@@ -15,9 +16,10 @@ export default async function Page({
 }) {
   const { token } = await params;
   if (!/^[a-f0-9]{64}$/.test(token)) notFound();
+  await financeSchema();
   await paymentSchema();
   const rows =
-    await getSql()`SELECT i.invoice_number,i.client_snapshot,i.issue_date,i.due_date,i.line_items,i.subtotal,i.discount,i.tax_rate,i.tax_amount,i.delivery,i.total,i.notes FROM invoices i JOIN invoice_public_links l ON i.id=l.invoice_id WHERE l.token=${token} AND i.status<>'Cancelled'`;
+    await getSql()`SELECT i.invoice_number,i.client_snapshot,i.issue_date,i.due_date,i.line_items,i.subtotal,i.discount,i.tax_rate,i.tax_amount,i.delivery,i.total,i.notes,i.revision_discount,i.issued_revision,i.revised_at FROM invoices i JOIN invoice_public_links l ON i.id=l.invoice_id WHERE l.token=${token} AND i.status<>'Cancelled'`;
   if (!rows.length) notFound();
   const invoice = JSON.parse(JSON.stringify(rows[0]));
   invoice.client_snapshot=publicClient(invoice.client_snapshot);

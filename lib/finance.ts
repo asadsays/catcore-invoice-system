@@ -17,8 +17,8 @@ export async function financeSchema(){
  if(schema)return schema;
  schema=(async()=>{
   const sql=getSql();
-  const existing=await sql`SELECT to_regclass('public.finance_schema_v6') version6,to_regclass('public.finance_schema_v5') version5,to_regclass('public.finance_schema_v4') version4,to_regclass('public.finance_schema_v3') marker,to_regclass('public.invoices') invoice_table`;
-  if(existing[0]?.version6){await ensureClientContactsSchema();return;}
+  const existing=await sql`SELECT to_regclass('public.finance_schema_v7') version7,to_regclass('public.finance_schema_v6') version6,to_regclass('public.finance_schema_v5') version5,to_regclass('public.finance_schema_v4') version4,to_regclass('public.finance_schema_v3') marker,to_regclass('public.invoices') invoice_table`;
+  if(existing[0]?.version7){await ensureClientContactsSchema();return;}
   if(!existing[0]?.marker){
   if(!existing[0]?.invoice_table)await ensureSchema();
   await sql.transaction([
@@ -52,7 +52,7 @@ export async function financeSchema(){
     sql`CREATE INDEX IF NOT EXISTS finance_invoice_revisions_invoice_idx ON finance_invoice_revisions(invoice_id,id)`,
     sql`CREATE TABLE IF NOT EXISTS finance_schema_v5(id INTEGER PRIMARY KEY)`
   ]);
-  await sql.transaction([
+  if(!existing[0]?.version6)await sql.transaction([
     sql`SELECT pg_advisory_xact_lock(52708186)`,
     sql`ALTER TABLE finance_employees ADD COLUMN IF NOT EXISTS bond_monthly NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(bond_monthly>=0), ADD COLUMN IF NOT EXISTS bond_from TEXT, ADD COLUMN IF NOT EXISTS bond_until TEXT, ADD COLUMN IF NOT EXISTS change_reason TEXT NOT NULL DEFAULT ''`,
     sql`ALTER TABLE finance_payroll ADD COLUMN IF NOT EXISTS commission NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(commission>=0), ADD COLUMN IF NOT EXISTS bond_deduction NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(bond_deduction>=0), ADD COLUMN IF NOT EXISTS employee_name_snapshot TEXT, ADD COLUMN IF NOT EXISTS designation_snapshot TEXT`,
@@ -77,6 +77,11 @@ export async function financeSchema(){
     sql`DROP TRIGGER IF EXISTS finance_payroll_history_trigger ON finance_payroll`,
     sql`CREATE TRIGGER finance_payroll_history_trigger AFTER INSERT OR UPDATE OR DELETE ON finance_payroll FOR EACH ROW EXECUTE FUNCTION finance_record_payroll_history()`,
     sql`CREATE TABLE IF NOT EXISTS finance_schema_v6(id INTEGER PRIMARY KEY)`
+  ]);
+  await sql.transaction([
+    sql`SELECT pg_advisory_xact_lock(52708187)`,
+    sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS revision_discount NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(revision_discount>=0), ADD COLUMN IF NOT EXISTS issued_revision INTEGER NOT NULL DEFAULT 0 CHECK(issued_revision>=0), ADD COLUMN IF NOT EXISTS revised_at TIMESTAMPTZ`,
+    sql`CREATE TABLE IF NOT EXISTS finance_schema_v7(id INTEGER PRIMARY KEY)`
   ]);
   await ensureClientContactsSchema();
  })().catch(e=>{schema=null;throw e});return schema;

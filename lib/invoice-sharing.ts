@@ -14,8 +14,8 @@ export function invoiceDateLabel(value: unknown): string {
   const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   return parsed.getUTCDate() + "/" + months[parsed.getUTCMonth()] + "/" + parsed.getUTCFullYear();
 }
-export function whatsappInvoiceMessage(contact: string, invoiceNumber: string, total: string, link: string) {
-  return "Dear " + (contact || "Client") + ",\n\nPlease find your " + invoiceNumber + " from Catcore Solutions.\nTotal: " + total + ".\n\nView invoice & payment details:\n" + link + "\n\nThank you,\nCatcore Solutions";
+export function whatsappInvoiceMessage(contact: string, invoiceNumber: string, total: string, link: string, revision=0) {
+  return "Dear " + (contact || "Client") + ",\n\nPlease find your " + (revision>0?"revised ":"") + invoiceNumber + " from Catcore Solutions."+(revision>0?" Please use this revised invoice in place of the previous version.":"")+"\nTotal: " + total + ".\n\nView invoice & payment details:\n" + link + "\n\nThank you,\nCatcore Solutions";
 }
 export function whatsappChatUrl(number: string, mobile: boolean, message: string) {
   const encoded = encodeURIComponent(message);

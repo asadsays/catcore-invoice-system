@@ -38,7 +38,7 @@ export async function PATCH(
       const reason=opening?"Opening invoice corrected; owner confirmed it was not issued or shared.":"Unsent draft edited.";
       const updated=await sql`WITH eligible AS MATERIALIZED (
         SELECT i.* FROM invoices i WHERE i.id=${id} AND i.client_id=${b.client.id} AND i.updated_at::text=${b.expected_edit_version}
-        AND i.paid_amount=0 AND COALESCE(i.email_status,'')=''
+        AND i.paid_amount=0 AND i.issued_revision=0 AND COALESCE(i.email_status,'')=''
         AND ((${opening}::boolean AND i.status='Imported' AND i.source_key IS NOT NULL AND i.issue_date=DATE '2026-12-31' AND i.issue_date=${b.issue_date}::date)
          OR (NOT ${opening}::boolean AND i.status='Draft' AND i.source_key IS NULL AND NOT EXISTS(SELECT 1 FROM finance_original_pdfs p WHERE p.invoice_id=i.id)))
         AND NOT EXISTS(SELECT 1 FROM finance_receipts r WHERE r.invoice_id=i.id)

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/auth";
 import { getSql, ensureSchema } from "@/lib/db";
 import { getBanks } from "@/lib/payments";
+import {invoiceFilename} from "@/lib/invoice-revision";
 import { invoicePdf } from "@/lib/invoice-pdf";
 import { invoiceLink, existingInvoiceLink } from "@/lib/invoice-link";
 import { financeSchema } from "@/lib/finance";
@@ -34,7 +35,7 @@ export async function POST(
     return new NextResponse(new Uint8Array(pdf), {
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": `${preview?"inline":"attachment"}; filename="${rows[0].invoice_number}${originalRequested?"-original":""}.pdf"`,
+        "Content-Disposition": `${preview?"inline":"attachment"}; filename="${originalRequested?String(rows[0].invoice_number).replace(/[\r\n/\\]/g,"_")+"-original.pdf":invoiceFilename(rows[0])}"`,
         "Cache-Control": "private, no-store",
       },
     });
