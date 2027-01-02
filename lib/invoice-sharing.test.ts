@@ -7,7 +7,7 @@ assert.equal(invoiceDateLabel("Thu Dec 31 2026 00:00:00 GMT+0000"),"31/Dec/2026"
 assert.equal(invoiceDateLabel("2026-02-30"),"—");
 assert.equal(invoiceDateLabel(new Date(NaN)),"—");
 assert.equal(invoiceDateLabel(null),"—");
-const link="https://catcore-invoice-system.vercel.app/i/test-token";
+const link="https://finance.catcoresolutions.com/i/abcdefghijklmnopqrstuv";
 const message=whatsappInvoiceMessage("Test Client","TEST-001","Rs50,000",link);
 assert.ok(message.includes(link));
 for(const mobile of [true,false]) for(const number of ["923001234567",""]){

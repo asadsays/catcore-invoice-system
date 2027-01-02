@@ -14,7 +14,7 @@ async function sendMonthEndReminder(period:string){
  if(!lease.length)return "already sent or in progress";
  try{
   const subject="Catcore Finance — month-end invoice reminder ("+period+")";
-  const url="https://catcore-invoice-system.vercel.app/";
+  const url="https://finance.catcoresolutions.com/";
   const result=await new Resend(process.env.RESEND_API_KEY).emails.send({
    from:process.env.INVOICE_FROM_EMAIL,to:"info@catcoresolutions.com",replyTo:"info@catcoresolutions.com",subject,
    text:"Month-end billing reminder. Open Catcore Finance, review the monthly invoice drafts, and send each client the correct invoice by email or WhatsApp. Mark invoices issued after sending them, and record actual payments as they arrive.\n\nOpen dashboard: "+url+"\n\nNo client invoices have been sent automatically."

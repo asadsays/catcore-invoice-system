@@ -62,7 +62,7 @@ async function main() {
     const pdf = await invoicePdf(
       {...inv,line_items:totals.items,subtotal:totals.sub,tax_amount:totals.tax,total:totals.total},
       [],
-      "https://catcore-invoice-system.vercel.app/invoice/" + "a".repeat(64),
+      "https://finance.catcoresolutions.com/i/" + "a".repeat(22),
     );
     assert.equal(pdf.subarray(0, 4).toString(), "%PDF");
     writeFileSync("tmp/pdfs/" + name + ".pdf", pdf);
