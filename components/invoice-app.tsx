@@ -38,7 +38,7 @@ import {
   AlertCircle,
   CheckSquare,
   LogOut,
-  Clock,
+  Clock, CalendarDays, HandCoins, ReceiptText, TrendingUp, Menu, ArrowUpRight, Repeat, Upload,
 } from "lucide-react";
 
 type Client = {
@@ -144,9 +144,9 @@ const totalOf = (d: Draft) => calculateInvoice(d);
 
 export default function InvoiceApp() {
   const [view, setView] = useState("Finance"),
-    [financeStart,setFinanceStart]=useState("Summary"),
+    [financePeriod,setFinancePeriod]=useState(today().slice(0,7)),
+    [mobileMenu,setMobileMenu]=useState(false),
     [paymentInvoice,setPaymentInvoice]=useState(""),
-    [financeKey,setFinanceKey]=useState(0),
     [data, setData] = useState<Data | null>(null),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
@@ -375,7 +375,7 @@ export default function InvoiceApp() {
     }catch(e){setNotice(e instanceof Error?e.message:"Unable to update invoice.");}finally{setReviewBusy(false);}
   };
   const signOut=async()=>{await fetch("/api/auth/logout",{method:"POST"});window.location.replace("/login");};
-  const openFinance=(section="Summary",invoiceId="")=>{setFinanceStart(section);setPaymentInvoice(invoiceId);setFinanceKey(k=>k+1);setView("Finance");};
+  const openFinance=(section="Summary",invoiceId="")=>{setPaymentInvoice(invoiceId);setView(section==="Summary"?"Finance":section);setMobileMenu(false);};
   const recordPayment=(inv:Invoice,mode:"full"|"partial"|"history"="full")=>{setReceiptInvoice({invoice:inv,mode});};
   const status = async (inv: Invoice, value: string) => {
     if(inv.status==="Review"&&value!=="Cancelled"){setReviewInvoice(inv);return;}
@@ -388,32 +388,32 @@ export default function InvoiceApp() {
     if(!response.ok){setNotice("Unable to change status. This invoice may already have a payment recorded.");return false;}
     await load(true);return true;
   };
-  const nav = [
-    ["Finance", "Home", LayoutDashboard],
-    ["Invoices", "Invoices", FileText],
-    ["Clients", "Clients", Users],
-    ["Overview", "Invoice shortcuts", Wallet],
-    ["Services", "Services", Layers3],
-    ["Settings", "Settings", Settings],
+  const groups = [
+    {label:"",items:[["Finance","Home",LayoutDashboard]]},
+    {label:"Billing",items:[["Invoices","Invoices",FileText],["Clients","Clients",Users],["Recurring","Monthly invoices",Repeat],["Receipts","Payments received",ArrowDownLeft]]},
+    {label:"Team",items:[["Employees","Employees",Users],["Payroll","Payroll",CalendarDays],["Loans","Loans & advances",HandCoins],["Commissions","Commissions",ReceiptText]]},
+    {label:"Accounts",items:[["Expenses","Expenses",ArrowUpRight],["Reports","Reports",TrendingUp]]},
+    {label:"Tools",items:[["Overview","Invoice shortcuts",Wallet],["Services","Services",Layers3],["Sales","Sales pipeline",TrendingUp],["Import","Data import",Upload],["Settings","Settings",Settings]]}
   ] as const;
+  const mobileItems=[["Finance","Home",LayoutDashboard],["Invoices","Invoices",FileText],["Employees","Employees",Users],["Payroll","Payroll",CalendarDays]] as const;
+  const financeViews=["Finance","Reports","Receipts","Expenses","Payroll","Employees","Loans","Commissions","Sales","Recurring","Import"];
+  const pageTitle=view==="Finance"?"Catcore Finance":groups.flatMap(g=>[...g.items]).find(n=>n[0]===view)?.[1]||view;
+  const subtitles:Record<string,string>={Finance:"Your daily overview of business finances.",Invoices:"Manage invoices, billing dates, delivery and payments.",Clients:"Manage client profiles and billing contacts.",Employees:"Manage team members, roles and salary settings.",Payroll:"Prepare, adjust and record monthly salaries.",Loans:"Track loans, advances and repayments.",Commissions:"Track commission commitments and payouts.",Recurring:"Manage monthly invoice templates and draft generation.",Receipts:"Record and review actual incoming payments.",Expenses:"Record actual business expenses.",Reports:"Review financial performance and outstanding commitments.",Services:"Manage service descriptions and prices.",Overview:"Quick ways to create invoices.",Sales:"Track opportunities without counting them as revenue.",Import:"Import historical records and attach original PDFs.",Settings:"Manage account and payment configuration."};
+  const navigate=(n:string)=>{
+    setMobileMenu(false);setDetailInvoiceId(null);
+    if(n==="Invoices"){setInvoiceFilter("All");setInvoiceQuery("");}
+    if(financeViews.includes(n)){openFinance(n==="Finance"?"Summary":n);return;}
+    setView(n);
+  };
+  const renderNav=(items:ReadonlyArray<readonly [string,string,any]>)=>items.map(([n,label,I])=><button key={n} className={view===n?"active":""} aria-current={view===n?"page":undefined} onClick={()=>navigate(n)}><I size={19}/><span>{label}</span></button>);
   return (
     <div className="app">
       <aside>
         <div className="brand">
           CATCORE<small>ACCOUNTS</small>
         </div>
-        <nav>
-          {nav.map(([n, label, I]) => (
-            <button
-              key={n}
-              className={view === n ? "active" : ""}
-              onClick={() => {if(n==="Finance"){openFinance();return;}if(n==="Invoices"){setInvoiceFilter("All");setInvoiceQuery("");}setView(n);}}
-            >
-              <I />
-              {label}
-            </button>
-          ))}
-        </nav>
+        <nav className="desktop-fin-nav" aria-label="Main navigation">{groups.map((g,i)=><div className="side-group" key={i}>{g.label&&<span className="side-group-label">{g.label}</span>}{renderNav(g.items)}</div>)}</nav>
+        <nav className="mobile-fin-nav" aria-label="Mobile navigation">{renderNav(mobileItems)}<button className={mobileMenu||!mobileItems.some(x=>x[0]===view)?"active":""} aria-expanded={mobileMenu} onClick={()=>setMobileMenu(v=>!v)}><Menu size={19}/><span>More</span></button></nav>
         <div className="user">
           <b>AS</b>
           <span>
@@ -424,15 +424,10 @@ export default function InvoiceApp() {
       <main>
         <header>
           <div>
-            <h1>{view==="Finance"?"Catcore Finance":view==="Overview"?"Invoice shortcuts":view}</h1>
-            <p>
-              {view === "Finance" ? "Your daily money-in and money-out dashboard." : view === "Overview" ? "Quick ways to create invoices." : "Manage " + view.toLowerCase() + " and billing records."}
-            </p>
+            <h1>{pageTitle}</h1>
+            <p>{subtitles[view]}</p>
           </div>
-          <button className="primary" onClick={() => openInvoice()}>
-            <Plus />
-            Create invoice
-          </button>
+          {["Finance","Invoices","Clients","Overview","Services","Recurring"].includes(view)&&<button className="primary" onClick={() => openInvoice()}><Plus />Create invoice</button>}
         </header>
         {notice ? (
           <div className="notice" role="status">
@@ -467,7 +462,7 @@ export default function InvoiceApp() {
                 setView={setView}
               />
             ) : null}
-            {view === "Finance" ? <FinanceWorkspace key={financeKey} initialTab={financeStart} initialInvoiceId={paymentInvoice} refreshParent={() => { void load(true); }} openInvoice={()=>openInvoice()} viewInvoices={(filter="All",query="")=>{setInvoiceFilter(filter);setInvoiceQuery(query);setView("Invoices");}} /> : null}
+            {financeViews.includes(view) ? <FinanceWorkspace key={view} initialTab={view==="Finance"?"Summary":view} initialInvoiceId={paymentInvoice} period={financePeriod} onPeriodChange={setFinancePeriod} onNavigateTab={openFinance} refreshParent={() => { void load(true); }} openInvoice={()=>openInvoice()} viewInvoices={(filter="All",query="")=>{setInvoiceFilter(filter);setInvoiceQuery(query);setView("Invoices");}} /> : null}
             {view === "Invoices" ? (
               <Invoices
                 key={invoiceFilter+invoiceQuery}
@@ -513,9 +508,10 @@ export default function InvoiceApp() {
           </>
         ) : null}
       </main>
+      {mobileMenu&&<div className="overlay finance-mobile-menu-overlay" onClick={()=>setMobileMenu(false)}><section className="modal finance-mobile-menu" role="dialog" aria-modal="true" aria-label="All finance sections" onClick={e=>e.stopPropagation()}><header><h2>All sections</h2><button aria-label="Close navigation" onClick={()=>setMobileMenu(false)}><X size={22}/></button></header><nav aria-label="All finance sections">{groups.map((g,i)=><div className="side-group" key={i}>{g.label&&<span className="side-group-label">{g.label}</span>}{renderNav(g.items)}</div>)}</nav></section></div>}
       {detailInvoice&&!dialog&&!receiptInvoice&&!whatsappInvoice&&!emailInvoice&&!reviewInvoice?<InvoiceDetails key={detailInvoice.id} invoice={detailInvoice}
         close={()=>setDetailInvoiceId(null)} edit={()=>editDraft(detailInvoice)} download={()=>void pdf(detailInvoice)}
-        onEmail={()=>email(detailInvoice)} onWhatsApp={()=>whatsapp(detailInvoice)} onDuplicate={()=>{setDetailInvoiceId(null);duplicate(detailInvoice);}}/>:null}
+        onEmail={()=>email(detailInvoice)} onWhatsApp={()=>whatsapp(detailInvoice)} onWebView={()=>webView(detailInvoice)} onCopyLink={()=>copyLink(detailInvoice)} onStatus={value=>status(detailInvoice,value)} onDuplicate={()=>{setDetailInvoiceId(null);duplicate(detailInvoice);}}/>:null}
       {receiptInvoice?<ReceiptDialog key={receiptInvoice.invoice.id+receiptInvoice.mode} invoice={receiptInvoice.invoice} initialMode={receiptInvoice.mode} close={()=>setReceiptInvoice(null)} onSaved={async(message)=>{setReceiptInvoice(null);setNotice(message);await load(true);}}/>:null}
       {whatsappInvoice&&data?<WhatsAppDialog key={whatsappInvoice.id} invoice={whatsappInvoice} client={data.clients.find(c=>String(c.id)===String(whatsappInvoice.client_id))||whatsappInvoice.client_snapshot} close={()=>setWhatsappInvoice(null)} onIssued={async()=>{if(await status(whatsappInvoice,"Sent")){setWhatsappInvoice(null);setNotice("Invoice marked issued. Record payments when they arrive.");}}}/>:null}
       {emailInvoice && data ? <EmailComposer key={emailInvoice.id} invoice={emailInvoice} invoices={data.invoices} client={data.clients.find(c=>String(c.id)===String(emailInvoice.client_id))||emailInvoice.client_snapshot} connected={health.email&&health.sender} close={()=>setEmailInvoice(null)} onSent={async(message)=>{setEmailInvoice(null);setNotice(message);await load(true);}}/>:null}
@@ -868,14 +864,7 @@ function InvoiceTable({
                 <button className="action-main" title="Download invoice PDF" onClick={()=>actions.pdf(inv)}><Download/><span>PDF</span></button>
                 {!(["Review","Cancelled"].includes(inv.status))&&<button className="action-email" title="Preview and send invoice email" onClick={()=>actions.email(inv)}><Mail/><span>Email</span></button>}
                 {!["Review","Cancelled"].includes(inv.status)&&<button className="action-whatsapp" title="Share PDF on WhatsApp" onClick={()=>actions.whatsapp(inv)}><MessageCircle/><span>WhatsApp PDF</span></button>}
-                <details className="invoice-more"><summary aria-label="More invoice actions"><MoreHorizontal size={18}/><span>More</span></summary><div className="invoice-more-list">
-                  <button title="Open web view" onClick={()=>actions.webView(inv)}><ExternalLink/><span>Web view</span></button>
-                  <button title="Copy client web link" onClick={()=>actions.copyLink(inv)}><Link2/><span>Copy link</span></button>
-                  {inv.has_original_pdf&&<button onClick={()=>window.location.assign("/api/invoices/"+inv.id+"/pdf?original=1")}><Download size={16}/><span>Original archived PDF</span></button>}
-                  <button title="Duplicate" onClick={()=>actions.duplicate(inv)}><Copy/><span>Duplicate</span></button>
-                  <button title="Revoke online link" onClick={async()=>{if(!confirm("Disable this invoice link and its QR code?"))return;const r=await fetch(`/api/invoices/${inv.id}/share`,{method:"DELETE"});alert(r.ok?"Online link revoked.":"Unable to revoke link.");}}><X/><span>Revoke link</span></button>
-                  {inv.status!=="Review"&&<label>Change status<select aria-label={"Change status for "+inv.invoice_number} value={inv.status} onChange={e=>actions.status(inv,e.target.value)}>{["Draft","Sent","Paid","Partially Paid","Imported","Review","Overdue","Cancelled"].filter(s=>s!=="Draft"||inv.status==="Draft").map(s=><option key={s} value={s}>{s==="Imported"?"Payment not recorded":s==="Review"?"Needs invoice check":s}</option>)}</select></label>}
-                </div></details>
+                <button className="action-main" aria-label="More invoice actions" onClick={()=>openDetails(inv)}><MoreHorizontal size={18}/><span>More</span></button>
               </div>
             ) : null}
           </div>
@@ -886,7 +875,7 @@ function InvoiceTable({
     </div>
   );
 }
-function InvoiceDetails({invoice,close,edit,download,onEmail,onWhatsApp,onDuplicate}:{invoice:Invoice;close:()=>void;edit:()=>void;download:()=>void;onEmail:()=>void;onWhatsApp:()=>void;onDuplicate:()=>void}) {
+function InvoiceDetails({invoice,close,edit,download,onEmail,onWhatsApp,onDuplicate,onWebView,onCopyLink,onStatus}:{invoice:Invoice;close:()=>void;edit:()=>void;download:()=>void;onEmail:()=>void;onWhatsApp:()=>void;onDuplicate:()=>void;onWebView:()=>void;onCopyLink:()=>void;onStatus:(value:string)=>void}) {
   const [tab,setTab]=useState<"preview"|"pdf"|"original">("preview");
   const [banks,setBanks]=useState<Bank[]>([]);
   const [bankError,setBankError]=useState("");
@@ -902,7 +891,7 @@ function InvoiceDetails({invoice,close,edit,download,onEmail,onWhatsApp,onDuplic
     const key=(e:KeyboardEvent)=>{
       if(e.key==="Escape"){e.preventDefault();closeHandler.current();}
       if(e.key==="Tab"){
-        const items=Array.from(modalRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],iframe,[tabindex="0"]')||[]);
+        const items=Array.from(modalRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],iframe,summary,select,[tabindex="0"]')||[]).filter(el=>el.getClientRects().length>0);
         const first=items[0],last=items[items.length-1];
         if(!first||!last)return;
         if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
@@ -950,8 +939,14 @@ function InvoiceDetails({invoice,close,edit,download,onEmail,onWhatsApp,onDuplic
       <button className="primary" onClick={edit} disabled={locked}><FileText size={17}/>Edit invoice</button>
       <button className="fin-secondary" onClick={download}><Download size={16}/>Download PDF</button>
       {!historical&&<><button className="fin-secondary" onClick={onEmail}><Mail size={16}/>Email</button><button className="fin-secondary" onClick={onWhatsApp}><MessageCircle size={16}/>WhatsApp</button></>}
-      {locked&&<button className="fin-secondary" onClick={onDuplicate}><Copy size={16}/>Duplicate as draft</button>}
+      <button className="fin-secondary" onClick={onDuplicate}><Copy size={16}/>Duplicate as draft</button>
     </div>
+    <details className="invoice-detail-more"><summary>Sharing & status</summary><div className="invoice-detail-actions">
+      {!historical&&<><button className="fin-secondary" onClick={onWebView}><ExternalLink size={16}/>Web view</button><button className="fin-secondary" onClick={onCopyLink}><Link2 size={16}/>Copy link</button></>}
+      {invoice.has_original_pdf&&<button className="fin-secondary" onClick={()=>window.location.assign("/api/invoices/"+invoice.id+"/pdf?original=1")}><Download size={16}/>Original PDF</button>}
+      <button className="fin-secondary" onClick={async()=>{if(!confirm("Disable this invoice link and its QR code?"))return;const r=await fetch(`/api/invoices/${invoice.id}/share`,{method:"DELETE"});alert(r.ok?"Online link revoked.":"Unable to revoke link.");}}><X size={16}/>Revoke link</button>
+      {invoice.status!=="Review"&&<label>Change status <select aria-label={"Change status for "+invoice.invoice_number} value={invoice.status} onChange={e=>onStatus(e.target.value)}>{["Draft","Sent","Paid","Partially Paid","Imported","Review","Overdue","Cancelled"].filter(v=>v!=="Draft"||invoice.status==="Draft").map(v=><option key={v} value={v}>{v==="Imported"?"Payment not recorded":v==="Review"?"Needs invoice check":v}</option>)}</select></label>}
+    </div></details>
     {locked&&<p className="invoice-lock-note"><AlertCircle size={16}/><span>Editing is unavailable for issued, paid or otherwise locked invoices. Create a corrected draft if a replacement is needed; the original stays in history.</span></p>}
     <div className="invoice-detail-tabs" role="group" aria-label="Invoice preview format">
       <button aria-pressed={tab==="preview"} onClick={()=>setTab("preview")}>Invoice preview</button>

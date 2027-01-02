@@ -10,6 +10,7 @@ export const monthEnd=(period:string)=>{
 export const money=(v:unknown,allowZero=false)=>{const n=Number(v);if(!Number.isFinite(n)||n<0||(!allowZero&&n===0)||n>1e10)throw Error("Enter a valid PKR amount.");return Math.round(n*100)/100;};
 export const string=(v:unknown,max=300,required=true)=>{const s=String(v??"").trim();if((required&&!s)||s.length>max)throw Error("Required text is missing or too long.");return s;};
 export const date=(v:unknown)=>{const s=String(v||"");if(!/^\d{4}-\d{2}-\d{2}$/.test(s)||Number.isNaN(Date.parse(s))||new Date(s).toISOString().slice(0,10)!==s)throw Error("Enter a valid date.");return s;};
+export const actualDate=(v:unknown,today=pkDate())=>{const d=date(v);if(d>today)throw Error("Enter an actual payment date, not a future date.");return d;};
 export const month=(v:unknown)=>{const s=String(v||"");if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(s))throw Error("Enter a valid month.");return s;};
 export const id=(v:unknown)=>{const s=String(v||"");if(!/^\d{1,15}$/.test(s)||s==="0")throw Error("Select a record.");return s;};
 export async function financeSchema(){
@@ -58,6 +59,13 @@ export async function generatePayroll(period:string){
  await financeSchema();month(period);
  return getSql()`INSERT INTO finance_payroll(employee_id,period,basic) SELECT id,${period},salary FROM finance_employees WHERE active=true AND (joined IS NULL OR to_char(joined,'YYYY-MM')<=${period}) ON CONFLICT(employee_id,period) DO NOTHING RETURNING id`;
 }
+export function recurringCalculation(r:{line_items:any;tax_rate:any;discount:any;delivery:any},period:string){
+  const [y,m]=month(period).split("-").map(Number);
+  const stamp=new Intl.DateTimeFormat("en-GB",{month:"short",year:"2-digit",timeZone:"UTC"}).format(new Date(Date.UTC(y,m-1,1))).replace(" ","-");
+  const fullMonth=new Intl.DateTimeFormat("en-GB",{month:"long",timeZone:"UTC"}).format(new Date(Date.UTC(y,m-1,1)));
+  const items=(r.line_items as any[]).map(x=>({description:String(x.description).replace(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[ -]\d{2,4}\b/gi,stamp).replace(/\((?:January|February|March|April|May|June|July|August|September|October|November|December)\)/gi,"("+fullMonth+")"),quantity:Number(x.quantity),rate:Number(x.rate),card_tax_rate:Number(x.card_tax_rate||0),billing:recurringBilling(x,period)}));
+  return calculateInvoice({line_items:items,tax_rate:Number(r.tax_rate),discount:Number(r.discount),delivery:Number(r.delivery)});
+}
 export async function generateRecurring(period:string, automatic=false){
  await financeSchema();month(period);const sql=getSql(),today=pkDate();
  const all=await sql`SELECT r.*,i.client_id,i.client_snapshot,i.line_items,i.tax_rate,i.discount,i.delivery,i.notes,i.billing_period source_billing_period FROM finance_recurring r JOIN invoices i ON i.id=r.source_invoice_id LEFT JOIN clients c ON c.id=i.client_id WHERE r.active=true AND r.start_month<=${period} AND c.archived_at IS NULL AND i.status NOT IN ('Cancelled','Review')`;
@@ -68,10 +76,7 @@ export async function generateRecurring(period:string, automatic=false){
   const last=new Date(Date.UTC(y,m,0)).getUTCDate(),day=Math.min(Number(r.day),last);
   const issued=period+"-"+String(day).padStart(2,"0");
   if(automatic&&today<issued)continue;
-  const stamp=new Intl.DateTimeFormat("en-GB",{month:"short",year:"2-digit",timeZone:"UTC"}).format(new Date(Date.UTC(y,m-1,1))).replace(" ","-");
-  const fullMonth=new Intl.DateTimeFormat("en-GB",{month:"long",timeZone:"UTC"}).format(new Date(Date.UTC(y,m-1,1)));
-  const items=(r.line_items as any[]).map(x=>({description:String(x.description).replace(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[ -]\d{2,4}\b/gi,stamp).replace(/\((?:January|February|March|April|May|June|July|August|September|October|November|December)\)/gi,"("+fullMonth+")"),quantity:Number(x.quantity),rate:Number(x.rate),card_tax_rate:Number(x.card_tax_rate||0),billing:recurringBilling(x,period)}));
-  const c=calculateInvoice({line_items:items,tax_rate:Number(r.tax_rate),discount:Number(r.discount),delivery:Number(r.delivery)});
+  const c=recurringCalculation({line_items:r.line_items,tax_rate:r.tax_rate,discount:r.discount,delivery:r.delivery},period);
   const key=String(r.id)+":"+period;
   const [,rows]=await sql.transaction([sql`SELECT id FROM finance_invoice_counter WHERE id=1 FOR UPDATE`,sql`WITH allocated AS (UPDATE finance_invoice_counter SET last_number=GREATEST(last_number,COALESCE((SELECT MAX(legacy_number) FROM invoices),0),COALESCE((SELECT MAX(CASE WHEN invoice_number ~* '^Catcore invoice [0-9]{1,9}$' THEN substring(invoice_number from '[0-9]+$')::integer END) FROM invoices),0))+1 WHERE id=1 AND NOT EXISTS(SELECT 1 FROM invoices WHERE recurring_key=${key}) RETURNING last_number)
   INSERT INTO invoices(invoice_number,legacy_number,client_id,client_snapshot,issue_date,due_date,status,line_items,subtotal,tax_rate,tax_amount,discount,delivery,total,notes,recurring_key,billing_period)

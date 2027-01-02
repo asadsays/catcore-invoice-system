@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import {actualDate,recurringCalculation} from "./finance";
+const source={line_items:[{description:"Social Media Marketing Retainer (Dec-26)",quantity:1,rate:50000,billing:{mode:"prorata",start_date:"2026-12-09",end_date:"2026-12-31"}}],tax_rate:0,discount:0,delivery:0};
+const next=recurringCalculation(source,"2027-01");
+assert.equal(next.total,50000);
+assert.equal(next.items[0].description,"Social Media Marketing Retainer (Jan-27)");
+assert.equal(actualDate("2027-01-02","2027-01-02"),"2027-01-02");
+assert.throws(()=>actualDate("2027-01-03","2027-01-02"),/future date/);
+assert.throws(()=>actualDate("2027-02-30","2027-03-02"),/valid date/);
+console.log("Recurring full-month amount and actual-date validation tests passed.");
