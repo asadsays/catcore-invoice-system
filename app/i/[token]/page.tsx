@@ -17,7 +17,7 @@ export default async function Page({
   if (!/^[A-Za-z0-9_-]{22}$/.test(token)) notFound();
   await paymentSchema();
   const rows =
-    await getSql()`SELECT i.invoice_number,i.client_snapshot,i.issue_date,i.due_date,i.line_items,i.subtotal,i.discount,i.tax_rate,i.tax_amount,i.delivery,i.total,i.notes FROM invoices i JOIN invoice_public_links l ON i.id=l.invoice_id WHERE l.short_token=${token}`;
+    await getSql()`SELECT i.invoice_number,i.client_snapshot,i.issue_date,i.due_date,i.line_items,i.subtotal,i.discount,i.tax_rate,i.tax_amount,i.delivery,i.total,i.notes FROM invoices i JOIN invoice_public_links l ON i.id=l.invoice_id WHERE l.short_token=${token} AND i.status<>'Cancelled'`;
   if (!rows.length) notFound();
   const invoice = JSON.parse(JSON.stringify(rows[0]));
   invoice.client_snapshot=publicClient(invoice.client_snapshot);

@@ -1,8 +1,10 @@
+import { normalizeBilling, type BillingInput } from "./billing.ts";
 export type InvoiceItem = {
   description: string;
   quantity: number;
   rate: number;
   card_tax_rate?: number;
+  billing?: BillingInput | null;
 };
 export type AdjustmentInput = {
   line_items: InvoiceItem[];
@@ -26,7 +28,8 @@ export function calculateInvoice(input: AdjustmentInput) {
     const description = String(item.description || "").trim();
     if (description.length > 1000)
       throw new Error("Item description is too long.");
-    const quantity = amount(item.quantity, "Quantity", 1e6);
+    const billing=item.billing==null?undefined:normalizeBilling(item.billing);
+    const quantity = billing ? billing.days/billing.month_days : amount(item.quantity, "Quantity", 1e6);
     const rate = amount(item.rate, "Rate", 1e8);
     const card_tax_rate = amount(
       item.card_tax_rate,
@@ -40,6 +43,7 @@ export function calculateInvoice(input: AdjustmentInput) {
       quantity,
       rate,
       amount: base,
+      ...(billing?{billing,display_quantity:billing.mode==="prorata"?billing.days+"/"+billing.month_days:"1 month"}:{}),
       card_tax_rate,
       card_tax_amount: round((base * card_tax_rate) / 100),
     };

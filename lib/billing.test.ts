@@ -1,0 +1,11 @@
+import assert from "node:assert/strict";
+import {monthRange,normalizeBilling,recurringBilling,singleBillingMonth} from "./billing.ts";
+assert.deepEqual(monthRange("2027-02"),{start_date:"2027-02-01",end_date:"2027-02-28"});
+assert.deepEqual(monthRange("2028-02"),{start_date:"2028-02-01",end_date:"2028-02-29"});
+const partial={mode:"prorata" as const,start_date:"2026-12-09",end_date:"2026-12-31"};
+assert.equal(normalizeBilling(partial).days,23);
+assert.equal(normalizeBilling(partial).month_days,31);
+assert.equal(singleBillingMonth([{billing:partial}]),"2026-12");
+assert.deepEqual(recurringBilling({billing:partial},"2027-01"),{mode:"monthly",start_date:"2027-01-01",end_date:"2027-01-31"});
+assert.equal(recurringBilling({},"2027-01"),undefined);
+console.log("Billing-period and recurring conversion tests passed.");

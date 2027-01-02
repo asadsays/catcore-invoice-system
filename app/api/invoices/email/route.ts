@@ -49,11 +49,10 @@ export async function POST(req:Request){
   const flagged=invoices.find(i=>i.status==="Review");if(flagged)return fail(flagged.invoice_number+" needs its invoice details checked first. Open Check invoice and confirm the record.");
   const clientKey=(i:any)=>String(i.client_id||i.client_snapshot?.company_name||"").toLowerCase();
   if(!clientKey(invoices[0])||invoices.some(i=>clientKey(i)!==clientKey(invoices[0])))return fail("Only invoices for the same billing client can be sent together.");
-  const original=await Promise.all(ids.map(id=>sql`SELECT content_base64 FROM finance_original_pdfs WHERE invoice_id=${id}`));
-  const banks=original.some(r=>!r.length)?await getBanks():null;
-  const files=await Promise.all(invoices.map(async(i,idx)=>{
-   const archived=original[idx][0]?.content_base64;
-   const file=archived?Buffer.from(archived,"base64"):await invoicePdf(i,banks!,i.status==="Draft"?undefined:await invoiceLink(String(i.id)));
+  const banks=await getBanks();
+  // Every approved invoice uses the same current PDF layout; archived source files remain downloadable separately.
+  const files=await Promise.all(invoices.map(async(i)=>{
+   const file=await invoicePdf(i,banks,await invoiceLink(String(i.id)));
    return {filename:String(i.invoice_number).replace(/[\r\n/\\]/g,"_")+".pdf",bytes:Buffer.from(file)};
   }));
   if(files.reduce((sum,a)=>sum+a.bytes.length,0)>18*1024*1024)return fail("Attachments are too large. Send fewer invoices at once.");

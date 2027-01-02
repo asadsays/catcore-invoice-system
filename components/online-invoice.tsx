@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { Bank } from "@/lib/payments";
 import {CATCORE_NTN,clientNtn} from "@/lib/client-contacts";
 import {invoiceDateLabel} from "@/lib/invoice-sharing";
+import {billingLabel} from "@/lib/billing";
 const money = (x: any) =>
   "Rs " + Number(x || 0).toLocaleString("en-PK", { maximumFractionDigits: 2 });
 export default function OnlineInvoice({
@@ -74,7 +75,7 @@ export default function OnlineInvoice({
           <tbody>
             {invoice.line_items.flatMap((x: any, i: number) => [
               <tr key={i}>
-                <td>{x.description}</td>
+                <td>{x.description}{x.billing&&<small className="invoice-billing-label">{billingLabel(x.billing)}</small>}</td>
                 <td>{x.display_quantity||x.quantity}</td>
                 <td>{money(x.rate)}</td>
                 <td>{money(x.amount??Number(x.quantity) * Number(x.rate))}</td>

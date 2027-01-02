@@ -14,9 +14,10 @@ export async function POST(
     return NextResponse.json({ error: "Invalid invoice" }, { status: 400 });
   await paymentSchema();
   const sql = getSql();
-  const rows = await sql`SELECT id FROM invoices WHERE id=${id}`;
+  const rows = await sql`SELECT id,status FROM invoices WHERE id=${id}`;
   if (!rows.length)
     return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
+  if(rows[0].status==="Cancelled")return NextResponse.json({error:"Cancelled invoices cannot be shared for payment."},{status:409});
   const url=await invoiceLink(id);
   return NextResponse.json({path:new URL(url).pathname,url},{headers:{"Cache-Control":"private, no-store"}});
 }

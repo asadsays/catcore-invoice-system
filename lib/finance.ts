@@ -1,5 +1,6 @@
 import { ensureSchema, ensureClientContactsSchema, getSql } from "./db";
 import { calculateInvoice } from "./calculations";
+import { recurringBilling } from "./billing";
 let schema: Promise<void> | null = null;
 export const pkDate=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Karachi",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 export const monthEnd=(period:string)=>{
@@ -53,21 +54,22 @@ export async function generatePayroll(period:string){
 }
 export async function generateRecurring(period:string, automatic=false){
  await financeSchema();month(period);const sql=getSql(),today=pkDate();
- const all=await sql`SELECT r.*,i.client_id,i.client_snapshot,i.line_items,i.tax_rate,i.discount,i.delivery,i.notes FROM finance_recurring r JOIN invoices i ON i.id=r.source_invoice_id LEFT JOIN clients c ON c.id=i.client_id WHERE r.active=true AND r.start_month<=${period} AND c.archived_at IS NULL`;
+ const all=await sql`SELECT r.*,i.client_id,i.client_snapshot,i.line_items,i.tax_rate,i.discount,i.delivery,i.notes,i.billing_period source_billing_period FROM finance_recurring r JOIN invoices i ON i.id=r.source_invoice_id LEFT JOIN clients c ON c.id=i.client_id WHERE r.active=true AND r.start_month<=${period} AND c.archived_at IS NULL AND i.status NOT IN ('Cancelled','Review')`;
  const out=[];
  for(const r of all){
+  if(r.source_billing_period===period)continue; // Source already covers this service month.
   const [y,m]=period.split("-").map(Number);
   const last=new Date(Date.UTC(y,m,0)).getUTCDate(),day=Math.min(Number(r.day),last);
   const issued=period+"-"+String(day).padStart(2,"0");
   if(automatic&&today<issued)continue;
   const stamp=new Intl.DateTimeFormat("en-GB",{month:"short",year:"2-digit",timeZone:"UTC"}).format(new Date(Date.UTC(y,m-1,1))).replace(" ","-");
   const fullMonth=new Intl.DateTimeFormat("en-GB",{month:"long",timeZone:"UTC"}).format(new Date(Date.UTC(y,m-1,1)));
-  const items=(r.line_items as any[]).map(x=>({description:String(x.description).replace(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[ -]\d{2,4}\b/gi,stamp).replace(/\((?:January|February|March|April|May|June|July|August|September|October|November|December)\)/gi,"("+fullMonth+")"),quantity:Number(x.quantity),rate:Number(x.rate),card_tax_rate:Number(x.card_tax_rate||0)}));
+  const items=(r.line_items as any[]).map(x=>({description:String(x.description).replace(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[ -]\d{2,4}\b/gi,stamp).replace(/\((?:January|February|March|April|May|June|July|August|September|October|November|December)\)/gi,"("+fullMonth+")"),quantity:Number(x.quantity),rate:Number(x.rate),card_tax_rate:Number(x.card_tax_rate||0),billing:recurringBilling(x,period)}));
   const c=calculateInvoice({line_items:items,tax_rate:Number(r.tax_rate),discount:Number(r.discount),delivery:Number(r.delivery)});
   const key=String(r.id)+":"+period;
-  const rows=await sql`WITH allocated AS (UPDATE finance_invoice_counter SET last_number=last_number+1 WHERE id=1 AND NOT EXISTS(SELECT 1 FROM invoices WHERE recurring_key=${key}) RETURNING last_number)
+  const [,rows]=await sql.transaction([sql`SELECT id FROM finance_invoice_counter WHERE id=1 FOR UPDATE`,sql`WITH allocated AS (UPDATE finance_invoice_counter SET last_number=GREATEST(last_number,COALESCE((SELECT MAX(legacy_number) FROM invoices),0),COALESCE((SELECT MAX(CASE WHEN invoice_number ~* '^Catcore invoice [0-9]{1,9}$' THEN substring(invoice_number from '[0-9]+$')::integer END) FROM invoices),0))+1 WHERE id=1 AND NOT EXISTS(SELECT 1 FROM invoices WHERE recurring_key=${key}) RETURNING last_number)
   INSERT INTO invoices(invoice_number,legacy_number,client_id,client_snapshot,issue_date,due_date,status,line_items,subtotal,tax_rate,tax_amount,discount,delivery,total,notes,recurring_key,billing_period)
-  SELECT 'Catcore invoice '||last_number,last_number,${r.client_id},${JSON.stringify(r.client_snapshot)}::jsonb,${issued}::date,${issued}::date+7,'Draft',${JSON.stringify(c.items)}::jsonb,${c.sub},${c.taxRate},${c.tax},${c.discount},${c.delivery},${c.total},${r.notes},${key},${period} FROM allocated ON CONFLICT(recurring_key) DO NOTHING RETURNING id`;
+  SELECT 'Catcore invoice '||last_number,last_number,${r.client_id},${JSON.stringify(r.client_snapshot)}::jsonb,${issued}::date,${issued}::date+7,'Draft',${JSON.stringify(c.items)}::jsonb,${c.sub},${c.taxRate},${c.tax},${c.discount},${c.delivery},${c.total},${r.notes},${key},${period} FROM allocated ON CONFLICT(recurring_key) DO NOTHING RETURNING id`]);
   await sql`INSERT INTO finance_commissions(invoice_id,recipient,kind,rate,basis,amount,created_on,note,repeat_on_recurring)
   SELECT new_i.id,c.recipient,c.kind,c.rate,c.basis,CASE WHEN c.kind='Percent' THEN ROUND(new_i.total*c.rate/100,2) ELSE c.rate END,${issued}::date,c.note,false
   FROM finance_commissions c JOIN invoices new_i ON new_i.recurring_key=${key} WHERE c.invoice_id=${r.source_invoice_id} AND c.repeat_on_recurring=true AND new_i.total>0

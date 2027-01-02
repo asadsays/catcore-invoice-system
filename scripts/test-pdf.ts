@@ -40,6 +40,8 @@ async function main() {
   mkdirSync("tmp/pdfs", { recursive: true });
   for (const [name, inv] of [
     ["a5", invoice],
+    ["prorata", {...invoice, invoice_number:"TEST-PRO-RATA", issue_date:"2027-01-02", due_date:"2027-01-09", discount:0, tax_rate:0,
+      line_items:calculateInvoice({line_items:[{description:"Social Media Retainer",quantity:1,rate:50000,billing:{mode:"prorata",start_date:"2026-12-09",end_date:"2026-12-31"}}]}).items}],
     ["database-date", {...invoice, issue_date:new Date("2026-12-31T00:00:00Z"), due_date:new Date("2027-01-07T00:00:00Z")}],
     [
       "long",

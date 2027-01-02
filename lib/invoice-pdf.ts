@@ -5,6 +5,7 @@ import {logo} from "./brand";
 import type {Bank} from "./payments";
 import {CATCORE_NTN,clientNtn} from "./client-contacts";
 import {invoiceDateLabel as date} from "./invoice-sharing";
+import {billingLabel} from "./billing";
 const money=(n:unknown)=>"Rs"+Number(n||0).toLocaleString("en-PK",{maximumFractionDigits:2});
 export async function invoicePdf(inv:any,banks:Bank[],url?:string){
  const doc=new jsPDF({format:"a4",unit:"mm",compress:true,putOnlyUsedFonts:true});const left=31,right=179,width=148;
@@ -26,7 +27,7 @@ export async function invoicePdf(inv:any,banks:Bank[],url?:string){
   text(9.5);const all=wrap(desc,77);
   for(let pos=0;pos<all.length;){const chunk=all.slice(pos,pos+23),height=Math.max(6,chunk.length*4.1+2.1);if(y+height>248){doc.addPage();header(true);tableHead();}if(count%2===0){doc.setFillColor(242,242,242);doc.rect(left-1,y-3.8,width+1,height,"F");}text(9.5);doc.text(chunk,left,y,{lineHeightFactor:1.24});if(pos===0){doc.text(qty,125,y,{align:"right"});doc.text(rate,151,y,{align:"right"});doc.text(total,right,y,{align:"right"});}y+=height;pos+=chunk.length;}count++;
  };
- for(const item of inv.line_items||[]){row(String(item.description),String(item.display_quantity||item.quantity),money(item.rate),money(item.amount??Number(item.quantity)*Number(item.rate)));if(Number(item.card_tax_amount)>0)row("Card tax ("+item.card_tax_rate+"%) – "+item.description,"","",""+money(item.card_tax_amount));}
+ for(const item of inv.line_items||[]){row(String(item.description)+(item.billing?"\n"+billingLabel(item.billing):""),String(item.display_quantity||item.quantity),money(item.rate),money(item.amount??Number(item.quantity)*Number(item.rate)));if(Number(item.card_tax_amount)>0)row("Card tax ("+item.card_tax_rate+"%) – "+item.description,"","",""+money(item.card_tax_amount));}
  y+=2;doc.line(left,y,right,y);y+=8;
  const cardTax=(inv.line_items||[]).reduce((s:number,x:any)=>s+Number(x.card_tax_amount||0),0);
  const totals:[string,unknown][]=[["Subtotal",inv.subtotal]];if(Number(inv.discount))totals.push(["Discount",-Number(inv.discount)]);if(cardTax)totals.push(["Card tax",cardTax]);totals.push(["Tax",inv.tax_amount]);if(Number(inv.delivery))totals.push(["Delivery",inv.delivery]);

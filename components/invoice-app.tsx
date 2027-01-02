@@ -4,6 +4,7 @@ import OnlineInvoice from "@/components/online-invoice";
 import PaymentSettings from "@/components/payment-settings";
 import FinanceWorkspace from "@/components/finance-workspace";
 import { calculateInvoice } from "@/lib/calculations";
+import {billingLabel,monthRange,normalizeBilling,validDate, type BillingInput} from "@/lib/billing";
 import {whatsappInvoiceMessage,whatsappChatUrl} from "@/lib/invoice-sharing";
 import {isActiveInvoice,isOpeningInvoice,emailSent} from "@/lib/report-scope";
 import {CATCORE_NTN,clientNtn,contactEmails,contactPhones,emailRecipients,emailValid,normalizeWhatsApp,phoneValid} from "@/lib/client-contacts";
@@ -65,6 +66,7 @@ type Item = {
   amount?: number;
   card_tax_rate?: number;
   card_tax_amount?: number;
+  billing?: BillingInput | null;
 };
 type Invoice = {
   id: string;
@@ -83,6 +85,7 @@ type Invoice = {
   total: number | string;
   paid_amount?: number | string;
   billing_period?: string;
+  has_original_pdf?: boolean;
   review_note?: string;
   email_status?: string;
   notes: string;
@@ -99,6 +102,7 @@ type Data = {
     invoice_count: number | string;
   };
   database: string;
+  next_invoice_number?: number;
 };
 type Draft = {
   discount_mode?: "fixed" | "percent";
@@ -150,6 +154,7 @@ export default function InvoiceApp() {
     [approvalError,setApprovalError]=useState(""),
     [editingClient,setEditingClient]=useState<Client|null>(null),
     [command, setCommand] = useState("");
+  const [editingInvoice,setEditingInvoice]=useState<Invoice|null>(null);
   const [invoiceFilter,setInvoiceFilter]=useState("All"),[invoiceQuery,setInvoiceQuery]=useState(""),[receiptInvoice,setReceiptInvoice]=useState<{invoice:Invoice;mode:"full"|"partial"|"history"}|null>(null),[whatsappInvoice,setWhatsappInvoice]=useState<Invoice|null>(null);
   const [emailInvoice,setEmailInvoice]=useState<Invoice|null>(null),[reviewInvoice,setReviewInvoice]=useState<Invoice|null>(null),[reviewBusy,setReviewBusy]=useState(false);
   const [notice, setNotice] = useState(""),
@@ -193,6 +198,7 @@ export default function InvoiceApp() {
   const calc = result.calc;
   const openInvoice = (client?: Client, service?: Service) => {
     if(client?.archived_at){setNotice("Restore this client before creating a new invoice.");return;}
+    setEditingInvoice(null);
     const d = emptyDraft();
     if (client) d.client = client;
     if (service)
@@ -211,6 +217,7 @@ export default function InvoiceApp() {
   const duplicate = (inv: Invoice) => {
     const current=data?.clients.find(c=>String(c.id)===String(inv.client_id));
     if(current?.archived_at){setNotice("Restore this client before creating a new invoice.");return;}
+    setEditingInvoice(null);
     setDraft({
       client: current||inv.client_snapshot,
       issue_date: today(),
@@ -220,6 +227,7 @@ export default function InvoiceApp() {
         quantity: Number(x.quantity),
         rate: Number(x.rate),
         card_tax_rate: Number(x.card_tax_rate || 0),
+        billing:x.billing||undefined,
       })),
       tax_rate: Number(inv.tax_rate),
       discount: Number(inv.discount),
@@ -229,8 +237,19 @@ export default function InvoiceApp() {
     });
     setDialog("invoice");
   };
+  const editDraft=(inv:Invoice)=>{
+    if(inv.status!=="Draft"||emailSent(inv)||Number(inv.paid_amount||0)>0){setNotice("Only unpaid, unsent drafts can be edited. For issued invoices, prepare a corrected replacement and retain the original record.");return;}
+    const current=data?.clients.find(c=>String(c.id)===String(inv.client_id));
+    if(!current||current.archived_at){setNotice("Restore the billing client before editing this draft.");return;}
+    setEditingInvoice(inv);
+    setDraft({client:current,issue_date:String(inv.issue_date).slice(0,10),due_date:inv.due_date?String(inv.due_date).slice(0,10):"",
+      line_items:inv.line_items.map(x=>({description:x.description,quantity:Number(x.quantity),rate:Number(x.rate),card_tax_rate:Number(x.card_tax_rate||0),billing:x.billing||undefined})),
+      tax_rate:Number(inv.tax_rate),discount:Number(inv.discount),delivery:Number(inv.delivery),notes:inv.notes||"",status:"Draft",discount_mode:"fixed"});
+    setDialog("invoice");
+  };
   const parseCommand = () => {
     if (!data) return;
+    setEditingInvoice(null);
     const q = command.toLowerCase();
     const client =
       data.clients.find((x) => !x.archived_at&&q.includes(x.company_name.toLowerCase())) ||
@@ -273,15 +292,16 @@ export default function InvoiceApp() {
     if (!draft.client) return setNotice("Please select a client.");
     setBusy(true);setApprovalError("");
     try {
-      const r = await fetch("/api/invoices", {
-        method: "POST",
+      const r = await fetch(editingInvoice?"/api/invoices/"+editingInvoice.id:"/api/invoices", {
+        method: editingInvoice?"PATCH":"POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(draft),
+        body: JSON.stringify(editingInvoice?{...draft,edit_draft:true}:draft),
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error);
       setDialog(null);
-      setNotice(`Invoice ${j.invoice_number} generated successfully.`);
+      setNotice(`Invoice ${j.invoice_number} ${editingInvoice?"updated without changing its number":"generated successfully"}.`);
+      setEditingInvoice(null);
       await load();
       setView("Invoices");
     } catch (e) {
@@ -447,6 +467,7 @@ export default function InvoiceApp() {
                 initialQuery={invoiceQuery}
                 invoices={data.invoices}
                 duplicate={duplicate}
+                editDraft={editDraft}
                 pdf={pdf}
                 webView={webView}
                 copyLink={copyLink}
@@ -494,6 +515,9 @@ export default function InvoiceApp() {
           clients={data?.clients.filter(c=>!c.archived_at) || []}
           services={data?.services || []}
           calc={calc}
+          calculationError={result.error}
+          editingInvoice={editingInvoice}
+          nextNumber={data?.next_invoice_number}
           close={() => setDialog(null)}
           preview={() => {
             if (result.error) {
@@ -508,6 +532,8 @@ export default function InvoiceApp() {
         <Preview
           draft={draft}
           calc={calc}
+          editingInvoice={editingInvoice}
+          nextNumber={data?.next_invoice_number}
           back={() => setDialog("invoice")}
           approve={approve}
           approvalError={approvalError}
@@ -712,7 +738,7 @@ function EmailComposer({invoice,invoices,client,connected,close,onSent}:{invoice
 
 Please find attached ${multi?"the following invoices":"your invoice"} from Catcore Solutions:
 
-${selected.map(i=>i.invoice_number+" — "+i.line_items.map(l=>l.description).join(", ")+" — "+money(i.total)).join("\n")}
+${selected.map(i=>i.invoice_number+" — "+i.line_items.map(l=>l.description+(l.billing?" ("+billingLabel(l.billing)+")":"")).join(", ")+" — "+money(i.total)).join("\n")}
 
 Total invoice amount: ${money(total)}.
 
@@ -743,7 +769,7 @@ info@catcoresolutions.com`};
  <small className="mail-hint">{savedEmails.length?"Select the recipients above, or enter additional emails separated by commas.":"No email saved. Enter one or more correct billing emails, separated by commas."}</small>
  <label className="mail-check"><input type="checkbox" checked={saveTo} onChange={e=>setSaveTo(e.target.checked)}/> Save new recipient email(s) to this client profile</label>
  <section className="mail-attachments"><div className="fin-head"><h3>PDF attachments ({selected.length})</h3>{group.length>1&&<button type="button" className="fin-secondary" onClick={()=>setAttachments(group.map(i=>String(i.id)))}>Select all {group.length} invoices for {period}</button>}</div>
- {group.map(i=><label className="mail-check attachment" key={i.id}><input type="checkbox" checked={selected.includes(String(i.id))} onChange={e=>setAttachments(e.target.checked?[...selected,String(i.id)]:selected.filter(x=>x!==String(i.id)))}/><span><strong>{i.invoice_number}.pdf</strong><small>{i.line_items.map(l=>l.description).join(", ")}</small></span><b>{money(i.total)}</b></label>)}
+ {group.map(i=><label className="mail-check attachment" key={i.id}><input type="checkbox" checked={selected.includes(String(i.id))} onChange={e=>setAttachments(e.target.checked?[...selected,String(i.id)]:selected.filter(x=>x!==String(i.id)))}/><span><strong>{i.invoice_number}.pdf</strong><small>{i.line_items.map(l=>l.description+(l.billing?" ("+billingLabel(l.billing)+")":"")).join(", ")}</small></span><b>{money(i.total)}</b></label>)}
  <p>Only checked invoices for billing period {period} will be attached.</p></section>
  <label>Subject<input required maxLength={250} value={subject} onChange={e=>setSubject(e.target.value)}/></label>
  <label>Email body<textarea required rows={10} maxLength={12000} value={body} onChange={e=>setBody(e.target.value)}/></label>
@@ -756,6 +782,7 @@ function Invoices({
   initialFilter="All",
   initialQuery="",
   duplicate,
+  editDraft,
   pdf,
   webView,
   copyLink,
@@ -777,7 +804,7 @@ function Invoices({
       <div className="fin-filter"><input aria-label="Search invoices" placeholder="Search invoice, client or service" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="Invoice status filter" value={filter} onChange={e=>setFilter(e.target.value)}>{["All","Email pending","Email sent","Draft","Sent","Paid","Partially Paid","Overdue","Imported","Review","Cancelled"].map(s=><option key={s} value={s}>{s==="Imported"?"Payment not recorded":s==="Review"?"Needs invoice check":s}</option>)}</select></div>
       <InvoiceTable
         invoices={filtered}
-        actions={{ duplicate, pdf, webView, copyLink, whatsapp, email, status, recordPayment, review }}
+        actions={{ duplicate, editDraft, pdf, webView, copyLink, whatsapp, email, status, recordPayment, review }}
       />
     </section>
   );
@@ -805,7 +832,7 @@ function InvoiceTable({
             <b>{inv.invoice_number}{isOpeningInvoice(inv)&&<small className="opening-invoice">Opening</small>}</b>
             <span>
               {inv.client_snapshot.company_name}
-              <small>{inv.line_items[0]?.description}</small>
+              <small>{inv.line_items[0]?.description}</small>{inv.line_items[0]?.billing&&<small>{billingLabel(inv.line_items[0].billing)}</small>}
             </span>
             <span>{String(inv.issue_date).slice(0, 10)}</span>
             <div className="invoice-money"><strong>{money(inv.total)}</strong>{!["Draft","Cancelled","Review"].includes(inv.status)&&<><small>Received: {money(inv.paid_amount)}</small><small className={Number(inv.total)>Number(inv.paid_amount||0)?"due-money":"paid-money"}>Due: {money(Math.max(0,Number(inv.total)-Number(inv.paid_amount||0)))}</small></>}</div>
@@ -815,6 +842,7 @@ function InvoiceTable({
                 {["Imported","Sent","Overdue","Partially Paid"].includes(inv.status)&&Number(inv.total)>Number(inv.paid_amount||0)&&<><button className="action-payment" title="Record the full remaining amount" onClick={()=>actions.recordPayment(inv,"full")}><CircleCheck/><span>Mark received</span></button><button className="action-partial" title="Record a partial payment" onClick={()=>actions.recordPayment(inv,"partial")}><ArrowDownLeft/><span>Partial payment</span></button></>}
                 {Number(inv.paid_amount||0)>0&&<button className="action-main" title="View actual recorded payments" onClick={()=>actions.recordPayment(inv,"history")}><Clock/><span>History</span></button>}
                 {inv.status==="Review"&&<button className="action-review" onClick={()=>actions.review(inv)}><AlertCircle/><span>Check invoice</span></button>}
+                {inv.status==="Draft"&&!emailSent(inv)&&Number(inv.paid_amount||0)===0&&<button className="action-main" onClick={()=>actions.editDraft(inv)}><FileText size={16}/><span>Edit draft</span></button>}
                 {inv.status==="Draft"&&<button className="action-payment" title="Mark as sent only after issuing" onClick={()=>{if(confirm("Mark this invoice as issued? No email will be sent."))actions.status(inv,"Sent");}}><CircleCheck/><span>Mark issued</span></button>}
                 <button className="action-main" title="Download invoice PDF" onClick={()=>actions.pdf(inv)}><Download/><span>PDF</span></button>
                 {!(["Review","Cancelled"].includes(inv.status))&&<button className="action-email" title="Preview and send invoice email" onClick={()=>actions.email(inv)}><Mail/><span>Email</span></button>}
@@ -822,9 +850,10 @@ function InvoiceTable({
                 <details className="invoice-more"><summary aria-label="More invoice actions"><MoreHorizontal size={18}/><span>More</span></summary><div className="invoice-more-list">
                   <button title="Open web view" onClick={()=>actions.webView(inv)}><ExternalLink/><span>Web view</span></button>
                   <button title="Copy client web link" onClick={()=>actions.copyLink(inv)}><Link2/><span>Copy link</span></button>
+                  {inv.has_original_pdf&&<button onClick={()=>window.location.assign("/api/invoices/"+inv.id+"/pdf?original=1")}><Download size={16}/><span>Original archived PDF</span></button>}
                   <button title="Duplicate" onClick={()=>actions.duplicate(inv)}><Copy/><span>Duplicate</span></button>
                   <button title="Revoke online link" onClick={async()=>{if(!confirm("Disable this invoice link and its QR code?"))return;const r=await fetch(`/api/invoices/${inv.id}/share`,{method:"DELETE"});alert(r.ok?"Online link revoked.":"Unable to revoke link.");}}><X/><span>Revoke link</span></button>
-                  {inv.status!=="Review"&&<label>Change status<select aria-label={"Change status for "+inv.invoice_number} value={inv.status} onChange={e=>actions.status(inv,e.target.value)}>{["Draft","Sent","Paid","Partially Paid","Imported","Review","Overdue","Cancelled"].map(s=><option key={s} value={s}>{s==="Imported"?"Payment not recorded":s==="Review"?"Needs invoice check":s}</option>)}</select></label>}
+                  {inv.status!=="Review"&&<label>Change status<select aria-label={"Change status for "+inv.invoice_number} value={inv.status} onChange={e=>actions.status(inv,e.target.value)}>{["Draft","Sent","Paid","Partially Paid","Imported","Review","Overdue","Cancelled"].filter(s=>s!=="Draft"||inv.status==="Draft").map(s=><option key={s} value={s}>{s==="Imported"?"Payment not recorded":s==="Review"?"Needs invoice check":s}</option>)}</select></label>}
                 </div></details>
               </div>
             ) : null}
@@ -962,6 +991,9 @@ function InvoiceEditor({
   clients,
   services,
   calc,
+  calculationError,
+  editingInvoice,
+  nextNumber,
   close,
   preview,
 }: any) {
@@ -971,20 +1003,32 @@ function InvoiceEditor({
       ...d,
       line_items: d.line_items.map((x, n) => (n === i ? { ...x, [k]: v } : x)),
     }));
+  const billingMode=(i:number,mode:string)=>{
+    const period=validDate(draft.issue_date)?draft.issue_date.slice(0,7):today().slice(0,7);
+    if(mode==="fixed"){item(i,"quantity",1);item(i,"billing",null);return;}
+    item(i,"billing",{mode,...monthRange(draft.line_items[i].billing?.start_date?.slice(0,7)||period)});
+  };
+  const billingStart=(i:number,b:BillingInput,start:string)=>{
+    if(!validDate(start)){item(i,"billing",{...b,start_date:start});return;}
+    const sameMonth=start.slice(0,7)===b.end_date.slice(0,7);
+    item(i,"billing",{...b,start_date:start,end_date:sameMonth&&b.end_date>=start?b.end_date:monthRange(start.slice(0,7)).end_date});
+  };
   return (
     <div className="overlay">
       <div className="modal editor">
         <button className="close" onClick={close}>
           <X />
         </button>
-        <label>CREATE INVOICE</label>
-        <h2>Build an invoice draft</h2>
-        <p>Complete the details, then review the mandatory preview.</p>
+        <label>{editingInvoice?"EDIT DRAFT":"CREATE INVOICE"}</label>
+        <h2>{editingInvoice?"Edit "+editingInvoice.invoice_number:"Build an invoice draft"}</h2>
+        <p>{editingInvoice?"This draft keeps its existing invoice number.":"Complete the details, then review the mandatory preview."}</p>
+        {!editingInvoice&&!!nextNumber&&<div className="fin-notice">Next expected number: <strong>Catcore invoice {nextNumber}</strong> · assigned on approval.</div>}
         <div className="form-grid">
           <label>
             Client
             <select
               value={draft.client?.id || ""}
+              disabled={!!editingInvoice}
               onChange={(e) =>
                 set(
                   "client",
@@ -1022,10 +1066,11 @@ function InvoiceEditor({
             Status
             <select
               value={draft.status}
+              disabled={!!editingInvoice}
               onChange={(e) => set("status", e.target.value)}
             >
               <option>Draft</option>
-              <option>Sent</option>
+              {!editingInvoice&&<option>Sent</option>}
             </select>
           </label>
         </div>
@@ -1033,12 +1078,15 @@ function InvoiceEditor({
           <div className="item head">
             <span>Description</span>
             <span>Qty</span>
-            <span>Rate</span>
+            <span>Rate (PKR)</span>
             <span>Card tax %</span>
             <span></span>
           </div>
-          {draft.line_items.map((x: Item, i: number) => (
-            <div className="item" key={i}>
+          {draft.line_items.map((x: Item, i: number) => {
+            let details:ReturnType<typeof normalizeBilling>|null=null;
+            try{if(x.billing)details=normalizeBilling(x.billing);}catch{}
+            return <div className="billing-item" key={i}>
+            <div className="item">
               <div>
                 <input
                   list="services"
@@ -1060,12 +1108,15 @@ function InvoiceEditor({
               <input
                 type="number"
                 min="0"
-                value={x.quantity}
+                aria-label={"Quantity for item "+(i+1)}
+                disabled={!!x.billing}
+                value={x.billing?(details?Number((details.days/details.month_days).toFixed(4)):0):x.quantity}
                 onChange={(e) => item(i, "quantity", Number(e.target.value))}
               />
               <input
                 type="number"
                 min="0"
+                aria-label={x.billing?"Full monthly retainer (PKR)":"Unit price (PKR)"}
                 value={x.rate}
                 onChange={(e) => item(i, "rate", Number(e.target.value))}
               />
@@ -1090,7 +1141,14 @@ function InvoiceEditor({
                 <Trash2 />
               </button>
             </div>
-          ))}
+            <div className="billing-controls">
+              <label>Billing type<select aria-label={"Billing type for item "+(i+1)} value={x.billing?.mode||"fixed"} onChange={e=>billingMode(i,e.target.value)}><option value="fixed">Fixed / one-off</option><option value="monthly">Full monthly retainer</option><option value="prorata">Pro-rata / selected dates</option></select></label>
+              {x.billing?.mode==="monthly"&&<label>Service month<input type="month" value={x.billing.start_date.slice(0,7)} onChange={e=>{if(e.target.value)item(i,"billing",{mode:"monthly",...monthRange(e.target.value)});}}/></label>}
+              {x.billing?.mode==="prorata"&&<><label>Service from<input type="date" value={x.billing.start_date} onChange={e=>billingStart(i,x.billing!,e.target.value)}/></label><label>Service to<input type="date" value={x.billing.end_date} min={x.billing.start_date} max={validDate(x.billing.start_date)?monthRange(x.billing.start_date.slice(0,7)).end_date:undefined} onChange={e=>item(i,"billing",{...x.billing,end_date:e.target.value})}/></label></>}
+              {details&&<div className="billing-summary"><small>{details.days}/{details.month_days} calendar days · monthly retainer {money(x.rate)}</small><strong>{money(Math.round((x.rate*details.days/details.month_days+Number.EPSILON)*100)/100)}</strong></div>}
+            </div>
+            </div>;
+          })}
           <button
             className="addline"
             onClick={() =>
@@ -1155,13 +1213,14 @@ function InvoiceEditor({
             onChange={(e) => set("notes", e.target.value)}
           />
         </label>
+        {calculationError&&<div className="form-error" role="alert">{calculationError}</div>}
         <footer>
           <button onClick={close}>Cancel</button>
           <button
             className="primary"
             disabled={
-              !draft.client ||
-              !draft.line_items.length || draft.line_items.some((x: Item) => !x.description.trim() || x.rate < 0 || x.quantity <= 0) || !draft.issue_date
+              !!calculationError || !draft.client ||
+              !draft.line_items.length || draft.line_items.some((x: Item) => !x.description.trim() || x.rate < 0 || (!x.billing&&x.quantity <= 0)) || !draft.issue_date
             }
             onClick={preview}
           >
@@ -1173,7 +1232,7 @@ function InvoiceEditor({
     </div>
   );
 }
-function Preview({ draft, calc, back, approve, busy, approvalError }: any) {
+function Preview({ draft, calc, back, approve, busy, approvalError, editingInvoice, nextNumber }: any) {
   const [url, setUrl] = useState(""),
     [error, setError] = useState(""),
     [banks, setBanks] = useState<any[]>([]);
@@ -1184,7 +1243,7 @@ function Preview({ draft, calc, back, approve, busy, approvalError }: any) {
       fetch("/api/invoices/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(draft),
+        body: JSON.stringify({...draft,invoice_number:editingInvoice?.invoice_number||"DRAFT - pending approval"}),
       }).then(async (r) => {
         if (!r.ok) throw new Error((await r.json()).error);
         return r.blob();
@@ -1211,7 +1270,7 @@ function Preview({ draft, calc, back, approve, busy, approvalError }: any) {
   }, [draft]);
   const invoice = {
     ...draft,
-    invoice_number: "DRAFT - pending approval",
+    invoice_number: editingInvoice?.invoice_number||"DRAFT - pending approval",
     client_snapshot: draft.client,
     line_items: calculateInvoice(draft).items,
     subtotal: calc.sub,
@@ -1230,8 +1289,8 @@ function Preview({ draft, calc, back, approve, busy, approvalError }: any) {
         <label>MANDATORY PREVIEW · A4</label>
         <h2>Invoice for {draft.client.company_name}</h2>
         <p>
-          Review the details below. The online link and QR are added after
-          approval.
+          {editingInvoice?"Review the corrected details before saving; the original invoice number is retained.": "Review the details below. The online link and QR are added after approval."}
+          {!editingInvoice&&!!nextNumber&&<span> Next expected invoice: Catcore invoice {nextNumber}.</span>}
         </p>
         {error ? (
           <p role="alert">{error}</p>
@@ -1254,7 +1313,7 @@ function Preview({ draft, calc, back, approve, busy, approvalError }: any) {
             onClick={approve}
           >
             <CircleCheck />
-            {busy ? "Generating..." : "Approve & generate"}
+            {busy ? "Saving..." : editingInvoice?"Approve & save changes":"Approve & generate"}
           </button>
         </footer>
       </div>
