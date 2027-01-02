@@ -1,6 +1,7 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import OnlineInvoice from "@/components/online-invoice";
+import type {Bank} from "@/lib/payments";
 import PaymentSettings from "@/components/payment-settings";
 import FinanceWorkspace from "@/components/finance-workspace";
 import { calculateInvoice } from "@/lib/calculations";
@@ -158,6 +159,9 @@ export default function InvoiceApp() {
     [editingClient,setEditingClient]=useState<Client|null>(null),
     [command, setCommand] = useState("");
   const [editingInvoice,setEditingInvoice]=useState<Invoice|null>(null);
+  const [detailInvoiceId,setDetailInvoiceId]=useState<string|null>(null);
+  const detailInvoice=data?.invoices.find(i=>String(i.id)===detailInvoiceId);
+  const openDetails=(invoice:Invoice)=>setDetailInvoiceId(String(invoice.id));
   const [invoiceFilter,setInvoiceFilter]=useState("All"),[invoiceQuery,setInvoiceQuery]=useState(""),[receiptInvoice,setReceiptInvoice]=useState<{invoice:Invoice;mode:"full"|"partial"|"history"}|null>(null),[whatsappInvoice,setWhatsappInvoice]=useState<Invoice|null>(null);
   const [emailInvoice,setEmailInvoice]=useState<Invoice|null>(null),[reviewInvoice,setReviewInvoice]=useState<Invoice|null>(null),[reviewBusy,setReviewBusy]=useState(false);
   const [notice, setNotice] = useState(""),
@@ -302,10 +306,10 @@ export default function InvoiceApp() {
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error);
-      setDialog(null);
       setNotice(`Invoice ${j.invoice_number} ${editingInvoice?"updated without changing its number":"generated successfully"}.`);
-      setEditingInvoice(null);
       await load();
+      setEditingInvoice(null);
+      setDialog(null);
       setView("Invoices");
     } catch (e) {
       setApprovalError(e instanceof Error ? e.message : "Unable to create invoice");
@@ -459,6 +463,7 @@ export default function InvoiceApp() {
                 setCommand={setCommand}
                 parseCommand={parseCommand}
                 openInvoice={openInvoice}
+                openDetails={openDetails}
                 setView={setView}
               />
             ) : null}
@@ -470,6 +475,7 @@ export default function InvoiceApp() {
                 initialQuery={invoiceQuery}
                 invoices={data.invoices}
                 duplicate={duplicate}
+                openDetails={openDetails}
                 editDraft={editDraft}
                 pdf={pdf}
                 webView={webView}
@@ -507,6 +513,9 @@ export default function InvoiceApp() {
           </>
         ) : null}
       </main>
+      {detailInvoice&&!dialog&&!receiptInvoice&&!whatsappInvoice&&!emailInvoice&&!reviewInvoice?<InvoiceDetails key={detailInvoice.id} invoice={detailInvoice}
+        close={()=>setDetailInvoiceId(null)} edit={()=>editDraft(detailInvoice)} download={()=>void pdf(detailInvoice)}
+        onEmail={()=>email(detailInvoice)} onWhatsApp={()=>whatsapp(detailInvoice)} onDuplicate={()=>{setDetailInvoiceId(null);duplicate(detailInvoice);}}/>:null}
       {receiptInvoice?<ReceiptDialog key={receiptInvoice.invoice.id+receiptInvoice.mode} invoice={receiptInvoice.invoice} initialMode={receiptInvoice.mode} close={()=>setReceiptInvoice(null)} onSaved={async(message)=>{setReceiptInvoice(null);setNotice(message);await load(true);}}/>:null}
       {whatsappInvoice&&data?<WhatsAppDialog key={whatsappInvoice.id} invoice={whatsappInvoice} client={data.clients.find(c=>String(c.id)===String(whatsappInvoice.client_id))||whatsappInvoice.client_snapshot} close={()=>setWhatsappInvoice(null)} onIssued={async()=>{if(await status(whatsappInvoice,"Sent")){setWhatsappInvoice(null);setNotice("Invoice marked issued. Record payments when they arrive.");}}}/>:null}
       {emailInvoice && data ? <EmailComposer key={emailInvoice.id} invoice={emailInvoice} invoices={data.invoices} client={data.clients.find(c=>String(c.id)===String(emailInvoice.client_id))||emailInvoice.client_snapshot} connected={health.email&&health.sender} close={()=>setEmailInvoice(null)} onSent={async(message)=>{setEmailInvoice(null);setNotice(message);await load(true);}}/>:null}
@@ -522,6 +531,7 @@ export default function InvoiceApp() {
           editingInvoice={editingInvoice}
           nextNumber={data?.next_invoice_number}
           close={() => setDialog(null)}
+          fromDetails={!!detailInvoiceId}
           preview={() => {
             if (result.error) {
               setNotice(result.error);
@@ -572,6 +582,7 @@ function Overview({
   setCommand,
   parseCommand,
   openInvoice,
+  openDetails,
   setView,
 }: any) {
   const m = data.metrics;
@@ -640,6 +651,7 @@ function Overview({
       <Recent
         invoices={data.invoices.filter(isActiveInvoice).slice(0, 5)}
         onAll={() => setView("Invoices")}
+        openDetails={openDetails}
       />
     </>
   );
@@ -647,9 +659,11 @@ function Overview({
 function Recent({
   invoices,
   onAll,
+  openDetails,
 }: {
   invoices: Invoice[];
   onAll: () => void;
+  openDetails: (invoice:Invoice)=>void;
 }) {
   return (
     <>
@@ -660,7 +674,7 @@ function Recent({
         </div>
         <button onClick={onAll}>View all →</button>
       </div>
-      <InvoiceTable invoices={invoices} />
+      <InvoiceTable invoices={invoices} openDetails={openDetails} />
     </>
   );
 }
@@ -784,6 +798,7 @@ function Invoices({
   invoices,
   initialFilter="All",
   initialQuery="",
+  openDetails,
   duplicate,
   editDraft,
   pdf,
@@ -807,6 +822,7 @@ function Invoices({
       <div className="fin-filter"><input aria-label="Search invoices" placeholder="Search invoice, client or service" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="Invoice status filter" value={filter} onChange={e=>setFilter(e.target.value)}>{["All","Email pending","Email sent","Draft","Sent","Paid","Partially Paid","Overdue","Imported","Review","Cancelled"].map(s=><option key={s} value={s}>{s==="Imported"?"Payment not recorded":s==="Review"?"Needs invoice check":s}</option>)}</select></div>
       <InvoiceTable
         invoices={filtered}
+        openDetails={openDetails}
         actions={{ duplicate, editDraft, pdf, webView, copyLink, whatsapp, email, status, recordPayment, review }}
       />
     </section>
@@ -814,9 +830,11 @@ function Invoices({
 }
 function InvoiceTable({
   invoices,
+  openDetails,
   actions,
 }: {
   invoices: Invoice[];
+  openDetails: (invoice:Invoice)=>void;
   actions?: any;
 }) {
   return (
@@ -832,7 +850,7 @@ function InvoiceTable({
       {invoices.length ? (
         invoices.map((inv) => (
           <div className={"tr " + (actions ? "with-actions" : "")} key={inv.id}>
-            <b>{inv.invoice_number}{isOpeningInvoice(inv)&&<small className="opening-invoice">Opening</small>}{Number(inv.revision_count||0)>0&&<small>Revised · {inv.revision_count}</small>}</b>
+            <b><button type="button" className="invoice-number-button" title="Open invoice details and preview" onClick={()=>openDetails(inv)}>{inv.invoice_number}<ChevronRight size={14}/></button>{isOpeningInvoice(inv)&&<small className="opening-invoice">Opening</small>}{Number(inv.revision_count||0)>0&&<small>Revised · {inv.revision_count}</small>}</b>
             <span>
               {inv.client_snapshot.company_name}
               <small>{inv.line_items[0]?.description}</small>{inv.line_items[0]?.billing&&<small>{billingLabel(inv.line_items[0].billing)}</small>}
@@ -867,6 +885,83 @@ function InvoiceTable({
       )}
     </div>
   );
+}
+function InvoiceDetails({invoice,close,edit,download,onEmail,onWhatsApp,onDuplicate}:{invoice:Invoice;close:()=>void;edit:()=>void;download:()=>void;onEmail:()=>void;onWhatsApp:()=>void;onDuplicate:()=>void}) {
+  const [tab,setTab]=useState<"preview"|"pdf"|"original">("preview");
+  const [banks,setBanks]=useState<Bank[]>([]);
+  const [bankError,setBankError]=useState("");
+  const [pdfUrl,setPdfUrl]=useState("");
+  const [pdfError,setPdfError]=useState("");
+  const closeRef=useRef<HTMLButtonElement>(null);
+  const modalRef=useRef<HTMLElement>(null);
+  const closeHandler=useRef(close);
+  closeHandler.current=close;
+  useEffect(()=>{
+    const previous=document.activeElement as HTMLElement|null;
+    closeRef.current?.focus();
+    const key=(e:KeyboardEvent)=>{
+      if(e.key==="Escape"){e.preventDefault();closeHandler.current();}
+      if(e.key==="Tab"){
+        const items=Array.from(modalRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],iframe,[tabindex="0"]')||[]);
+        const first=items[0],last=items[items.length-1];
+        if(!first||!last)return;
+        if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+        else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+      }
+    };
+    document.addEventListener("keydown",key);
+    return()=>{document.removeEventListener("keydown",key);if(previous?.isConnected)previous.focus();};
+  },[]);
+  useEffect(()=>{
+    const controller=new AbortController();
+    fetch("/api/payment-settings",{cache:"no-store",signal:controller.signal}).then(async r=>{
+      if(!r.ok)throw Error("Payment details are unavailable.");
+      const j=await r.json();setBanks(j.banks||[]);
+    }).catch(e=>{if(e.name!=="AbortError")setBankError(e.message);});
+    return()=>controller.abort();
+  },[]);
+  useEffect(()=>{
+    setPdfUrl("");setPdfError("");
+    if(tab==="preview")return;
+    const controller=new AbortController();let url="";
+    fetch("/api/invoices/"+invoice.id+"/pdf?preview=1"+(tab==="original"?"&original=1":""),{cache:"no-store",signal:controller.signal}).then(async r=>{
+      if(!r.ok){const error=await r.json().catch(()=>({}));throw Error(error.error||"Unable to open PDF preview.");}
+      const blob=await r.blob();
+      if(!controller.signal.aborted){url=URL.createObjectURL(blob);setPdfUrl(url);}
+    }).catch(e=>{if(e.name!=="AbortError")setPdfError(e.message);});
+    return()=>{controller.abort();if(url)URL.revokeObjectURL(url);};
+  },[invoice.id,invoice.edit_version,tab]);
+  const locked=!invoice.can_edit;
+  const historical=["Review","Cancelled"].includes(invoice.status);
+  const balance=Math.max(0,Number(invoice.total)-Number(invoice.paid_amount||0));
+  const statusText=invoice.status==="Imported"?"Payment not recorded":invoice.status==="Sent"?"Issued":invoice.status==="Paid"?"Received":invoice.status==="Partially Paid"?"Partial payment":invoice.status==="Review"?"Needs review":invoice.status;
+  return <div className="overlay invoice-detail-overlay"><section ref={modalRef} className="modal invoice-detail-modal" role="dialog" aria-modal="true" aria-labelledby="invoice-detail-heading">
+    <header className="invoice-detail-header">
+      <div><h2 id="invoice-detail-heading">{invoice.invoice_number}</h2><p>{invoice.client_snapshot.company_name} · {String(invoice.issue_date).slice(0,10)}</p></div>
+      <button ref={closeRef} className="invoice-detail-close" aria-label="Close invoice details" onClick={close}><X size={21}/></button>
+    </header>
+    <div className="invoice-detail-summary">
+      <div><span>Invoice total</span><strong>{money(invoice.total)}</strong></div>
+      <div><span>Received</span><strong>{money(invoice.paid_amount)}</strong></div>
+      <div><span>{historical?"Status":"Balance"}</span><strong>{historical?statusText:money(balance)}</strong></div>
+      <div><span>Delivery status</span><strong>{emailSent(invoice)?"Email sent":statusText}</strong>{Number(invoice.revision_count||0)>0&&<small>Revised · {invoice.revision_count}</small>}</div>
+    </div>
+    <div className="invoice-detail-actions">
+      <button className="primary" onClick={edit} disabled={locked}><FileText size={17}/>Edit invoice</button>
+      <button className="fin-secondary" onClick={download}><Download size={16}/>Download PDF</button>
+      {!historical&&<><button className="fin-secondary" onClick={onEmail}><Mail size={16}/>Email</button><button className="fin-secondary" onClick={onWhatsApp}><MessageCircle size={16}/>WhatsApp</button></>}
+      {locked&&<button className="fin-secondary" onClick={onDuplicate}><Copy size={16}/>Duplicate as draft</button>}
+    </div>
+    {locked&&<p className="invoice-lock-note"><AlertCircle size={16}/><span>Editing is unavailable for issued, paid or otherwise locked invoices. Create a corrected draft if a replacement is needed; the original stays in history.</span></p>}
+    <div className="invoice-detail-tabs" role="group" aria-label="Invoice preview format">
+      <button aria-pressed={tab==="preview"} onClick={()=>setTab("preview")}>Invoice preview</button>
+      <button aria-pressed={tab==="pdf"} onClick={()=>setTab("pdf")}>PDF preview</button>
+      {invoice.has_original_pdf&&<button aria-pressed={tab==="original"} onClick={()=>setTab("original")}>Original archived PDF</button>}
+    </div>
+    <div className="invoice-detail-paper">
+      {tab==="preview"?<>{bankError&&<p role="alert" className="fin-error">{bankError}</p>}<OnlineInvoice invoice={invoice} banks={banks} preview/></>:pdfError?<p role="alert" className="fin-error">{pdfError}</p>:!pdfUrl?<div className="invoice-detail-loading"><RefreshCw className="spin" size={18}/>Preparing PDF preview…</div>:<><iframe key={pdfUrl} src={pdfUrl+"#toolbar=0"} title={tab==="original"?"Original archived PDF":"Invoice PDF preview"}/><a className="invoice-pdf-open" href={pdfUrl} target="_blank" rel="noreferrer">Open PDF separately <ExternalLink size={14}/></a></>}
+    </div>
+  </section></div>;
 }
 function Clients({clients,add,edit,openInvoice,onChanged}:{clients:Client[];add:()=>void;edit:(c:Client)=>void;openInvoice:(c:Client)=>void;onChanged:(message:string)=>Promise<void>}) {
   const [filter,setFilter]=useState<"active"|"archived">("active");
@@ -998,6 +1093,7 @@ function InvoiceEditor({
   editingInvoice,
   nextNumber,
   close,
+  fromDetails,
   preview,
 }: any) {
   const set = (k: string, v: any) => setDraft((d: Draft) => ({ ...d, [k]: v }));
@@ -1219,7 +1315,7 @@ function InvoiceEditor({
         </label>
         {calculationError&&<div className="form-error" role="alert">{calculationError}</div>}
         <footer>
-          <button onClick={close}>Cancel</button>
+          <button onClick={close}>{fromDetails?"Back to invoice":"Cancel"}</button>
           <button
             className="primary"
             disabled={

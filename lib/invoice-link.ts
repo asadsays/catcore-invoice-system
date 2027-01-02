@@ -8,3 +8,12 @@ export async function invoiceLink(id: string) {
   return "https://finance.catcoresolutions.com/i/" + rows[0].short_token;
 }
 
+// Reading a private preview must not create or reactivate a public link.
+export async function existingInvoiceLink(id: string) {
+  await paymentSchema();
+  const rows = await getSql()`SELECT short_token,token FROM invoice_public_links WHERE invoice_id=${id}`;
+  const row=rows[0];
+  if(!row)return undefined;
+  return row.short_token ? "https://finance.catcoresolutions.com/i/"+row.short_token
+    : "https://finance.catcoresolutions.com/invoice/"+row.token;
+}
