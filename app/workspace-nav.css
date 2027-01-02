@@ -8,7 +8,7 @@
 .side-group button svg{flex-shrink:0}
 .app aside .user{flex-shrink:0;padding:12px 5px 0}
 .app aside .mobile-fin-nav{display:none}
-.finance-mobile-menu-overlay{display:none}
+.finance-mobile-menu-overlay{display:grid;align-items:center;justify-items:center;z-index:10}
 .finance-mobile-menu{background:#fff;color:#172c35}
 .finance-mobile-menu header{display:flex;justify-content:space-between;gap:12px;padding-bottom:10px;border-bottom:1px solid #e4ebed}
 .finance-mobile-menu header button{display:grid;place-items:center;background:#f1f6f7;color:#334c55;border:0;border-radius:8px;width:40px;height:40px}
@@ -40,3 +40,12 @@
 .invoice-detail-more summary{cursor:pointer;display:list-item;font-size:13px;font-weight:650;color:#087d8c;padding:7px 0}
 .invoice-detail-more .invoice-detail-actions{padding:8px 0;border:0;align-items:center}
 .invoice-detail-more select{max-width:100%}
+
+@media(min-width:901px){.app aside .desktop-fin-nav{overflow-y:auto;gap:0;justify-content:flex-start}.app aside .desktop-fin-nav .side-group{gap:4px}.app aside .side-group button{font-size:14px;padding:12px 14px;min-height:44px}.finance-mobile-menu{width:min(640px,94vw);max-height:85dvh;overflow:auto}.finance-mobile-menu nav{grid-template-columns:repeat(2,minmax(0,1fr))}.finance-mobile-menu .more-primary{display:none}}
+.section-shortcuts{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}.section-shortcuts button{display:flex;gap:7px;align-items:center}
+.staff-modal{width:min(760px,96vw);max-height:88dvh;overflow:auto;background:#fff;padding:24px}
+.staff-modal-header{display:flex;justify-content:space-between;gap:16px;align-items:center}.staff-modal-header h2{margin:0}.staff-modal-header p{font-size:13px;margin:4px 0;color:#60757d}
+.staff-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0;border-bottom:1px solid #e1e8eb;padding-bottom:8px}.staff-tabs button{border:0;padding:9px 13px;background:#f3f6f7;border-radius:8px;color:#34515a;font-weight:600}.staff-tabs button[aria-pressed=true]{background:#def4f7;color:#087d8c}
+.staff-modal .fin-form{border:0;padding:0;box-shadow:none}.staff-modal .fin-note{margin-top:12px}.staff-history{display:grid;gap:12px}.history-event{padding:14px;border:1px solid #e1e8eb;border-radius:10px}.history-event .fin-head{margin-bottom:8px}.history-event small,.history-event p{color:#60757d;font-size:12px}.history-change{display:flex;justify-content:space-between;gap:12px;align-items:center;margin:6px 0;font-size:13px}.history-change b{text-align:right}.payroll-adjustments{display:flex;flex-direction:column;gap:4px}.payroll-adjustments small{font-size:12px;color:#60757d}.payroll-adjustments .bond-warning{color:#996515}.staff-tools{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+@media(max-width:900px){.finance-mobile-menu{overflow:auto}.finance-mobile-menu nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.finance-mobile-menu .more-primary{grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.staff-modal{width:100%;max-height:91dvh;padding:16px}.staff-tabs{gap:4px}.staff-tabs button{padding:8px 9px}.history-change{align-items:flex-start}.section-shortcuts{gap:6px}.section-shortcuts button{font-size:12px}}

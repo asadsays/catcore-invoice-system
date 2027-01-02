@@ -388,16 +388,17 @@ export default function InvoiceApp() {
     if(!response.ok){setNotice("Unable to change status. This invoice may already have a payment recorded.");return false;}
     await load(true);return true;
   };
+  const primaryItems=[["Finance","Home",LayoutDashboard],["Invoices","Invoices",FileText],["Clients","Clients",Users],["Employees","Employees",Users],["Payroll","Payroll",CalendarDays],["Reports","Reports",TrendingUp]] as const;
   const groups = [
-    {label:"",items:[["Finance","Home",LayoutDashboard]]},
-    {label:"Billing",items:[["Invoices","Invoices",FileText],["Clients","Clients",Users],["Recurring","Monthly invoices",Repeat],["Receipts","Payments received",ArrowDownLeft]]},
-    {label:"Team",items:[["Employees","Employees",Users],["Payroll","Payroll",CalendarDays],["Loans","Loans & advances",HandCoins],["Commissions","Commissions",ReceiptText]]},
-    {label:"Accounts",items:[["Expenses","Expenses",ArrowUpRight],["Reports","Reports",TrendingUp]]},
-    {label:"Tools",items:[["Overview","Invoice shortcuts",Wallet],["Services","Services",Layers3],["Sales","Sales pipeline",TrendingUp],["Import","Data import",Upload],["Settings","Settings",Settings]]}
+    {label:"Billing",items:[["Recurring","Monthly invoices",Repeat],["Receipts","Payments received",ArrowDownLeft],["Overview","Invoice shortcuts",Wallet],["Services","Services",Layers3]]},
+    {label:"Team",items:[["Loans","Loans & advances",HandCoins],["Commissions","Commissions",ReceiptText]]},
+    {label:"Accounts",items:[["Expenses","Expenses",ArrowUpRight],["Sales","Sales pipeline",TrendingUp]]},
+    {label:"Tools",items:[["Import","Data import",Upload],["Settings","Settings",Settings]]}
   ] as const;
+  const related:Record<string,ReadonlyArray<readonly [string,string,any]>>={Invoices:[["Recurring","Monthly invoices",Repeat],["Receipts","Payments received",ArrowDownLeft]],Payroll:[["Loans","Loans & advances",HandCoins],["Commissions","Commissions",ReceiptText]],Reports:[["Expenses","Expenses",ArrowUpRight]],Recurring:[["Invoices","Back to invoices",FileText]],Receipts:[["Invoices","Back to invoices",FileText]],Loans:[["Payroll","Back to payroll",CalendarDays]],Commissions:[["Payroll","Back to payroll",CalendarDays]],Expenses:[["Reports","Back to reports",TrendingUp]]};
   const mobileItems=[["Finance","Home",LayoutDashboard],["Invoices","Invoices",FileText],["Employees","Employees",Users],["Payroll","Payroll",CalendarDays]] as const;
   const financeViews=["Finance","Reports","Receipts","Expenses","Payroll","Employees","Loans","Commissions","Sales","Recurring","Import"];
-  const pageTitle=view==="Finance"?"Catcore Finance":groups.flatMap(g=>[...g.items]).find(n=>n[0]===view)?.[1]||view;
+  const pageTitle=view==="Finance"?"Catcore Finance":[...primaryItems,...groups.flatMap(g=>[...g.items])].find(n=>n[0]===view)?.[1]||view;
   const subtitles:Record<string,string>={Finance:"Your daily overview of business finances.",Invoices:"Manage invoices, billing dates, delivery and payments.",Clients:"Manage client profiles and billing contacts.",Employees:"Manage team members, roles and salary settings.",Payroll:"Prepare, adjust and record monthly salaries.",Loans:"Track loans, advances and repayments.",Commissions:"Track commission commitments and payouts.",Recurring:"Manage monthly invoice templates and draft generation.",Receipts:"Record and review actual incoming payments.",Expenses:"Record actual business expenses.",Reports:"Review financial performance and outstanding commitments.",Services:"Manage service descriptions and prices.",Overview:"Quick ways to create invoices.",Sales:"Track opportunities without counting them as revenue.",Import:"Import historical records and attach original PDFs.",Settings:"Manage account and payment configuration."};
   const navigate=(n:string)=>{
     setMobileMenu(false);setDetailInvoiceId(null);
@@ -412,7 +413,7 @@ export default function InvoiceApp() {
         <div className="brand">
           CATCORE<small>ACCOUNTS</small>
         </div>
-        <nav className="desktop-fin-nav" aria-label="Main navigation">{groups.map((g,i)=><div className="side-group" key={i}>{g.label&&<span className="side-group-label">{g.label}</span>}{renderNav(g.items)}</div>)}</nav>
+        <nav className="desktop-fin-nav" aria-label="Main navigation"><div className="side-group">{renderNav(primaryItems)}<button className={mobileMenu||!primaryItems.some(x=>x[0]===view)?"active":""} aria-expanded={mobileMenu} onClick={()=>setMobileMenu(v=>!v)}><Menu size={19}/><span>More</span></button></div></nav>
         <nav className="mobile-fin-nav" aria-label="Mobile navigation">{renderNav(mobileItems)}<button className={mobileMenu||!mobileItems.some(x=>x[0]===view)?"active":""} aria-expanded={mobileMenu} onClick={()=>setMobileMenu(v=>!v)}><Menu size={19}/><span>More</span></button></nav>
         <div className="user">
           <b>AS</b>
@@ -429,6 +430,7 @@ export default function InvoiceApp() {
           </div>
           {["Finance","Invoices","Clients","Overview","Services","Recurring"].includes(view)&&<button className="primary" onClick={() => openInvoice()}><Plus />Create invoice</button>}
         </header>
+        {related[view]&&<div className="section-shortcuts" aria-label="Related sections">{related[view].map(([n,label,I])=><button key={n} className="fin-secondary" onClick={()=>navigate(n)}><I size={16}/>{label}</button>)}</div>}
         {notice ? (
           <div className="notice" role="status">
             {notice}
@@ -508,7 +510,7 @@ export default function InvoiceApp() {
           </>
         ) : null}
       </main>
-      {mobileMenu&&<div className="overlay finance-mobile-menu-overlay" onClick={()=>setMobileMenu(false)}><section className="modal finance-mobile-menu" role="dialog" aria-modal="true" aria-label="All finance sections" onClick={e=>e.stopPropagation()}><header><h2>All sections</h2><button aria-label="Close navigation" onClick={()=>setMobileMenu(false)}><X size={22}/></button></header><nav aria-label="All finance sections">{groups.map((g,i)=><div className="side-group" key={i}>{g.label&&<span className="side-group-label">{g.label}</span>}{renderNav(g.items)}</div>)}</nav></section></div>}
+      {mobileMenu&&<div className="overlay finance-mobile-menu-overlay" onClick={()=>setMobileMenu(false)}><section className="modal finance-mobile-menu" role="dialog" aria-modal="true" aria-label="All finance sections" onClick={e=>e.stopPropagation()}><header><h2>More sections</h2><button aria-label="Close navigation" onClick={()=>setMobileMenu(false)}><X size={22}/></button></header><nav aria-label="All finance sections"><div className="side-group more-primary">{renderNav(primaryItems)}</div>{groups.map((g,i)=><div className="side-group" key={i}>{g.label&&<span className="side-group-label">{g.label}</span>}{renderNav(g.items)}</div>)}</nav></section></div>}
       {detailInvoice&&!dialog&&!receiptInvoice&&!whatsappInvoice&&!emailInvoice&&!reviewInvoice?<InvoiceDetails key={detailInvoice.id} invoice={detailInvoice}
         close={()=>setDetailInvoiceId(null)} edit={()=>editDraft(detailInvoice)} download={()=>void pdf(detailInvoice)}
         onEmail={()=>email(detailInvoice)} onWhatsApp={()=>whatsapp(detailInvoice)} onWebView={()=>webView(detailInvoice)} onCopyLink={()=>copyLink(detailInvoice)} onStatus={value=>status(detailInvoice,value)} onDuplicate={()=>{setDetailInvoiceId(null);duplicate(detailInvoice);}}/>:null}

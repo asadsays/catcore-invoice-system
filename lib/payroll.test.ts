@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import {salaryNet,salarySlip} from "./salary-slip";
+const p={name:"Example Employee",designation:"Design Lead",period:"2027-01",basic:40000,bonus:2000,commission:3000,bond_deduction:5000,deduction:1000,paid_on:"2027-02-01"};
+assert.equal(salaryNet(p),39000);
+assert.equal(salaryNet({basic:345000}),345000);
+assert.equal(salaryNet({basic:5000,commission:"1250.25",bond_deduction:"500.50"}),5749.75);
+const pdf=salarySlip(p);
+assert.equal(pdf.subarray(0,4).toString(),"%PDF");
+assert.ok(pdf.length>4000);
+console.log("Salary net, legacy records, decimals and on-demand PDF tests passed.");

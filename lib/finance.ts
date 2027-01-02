@@ -17,8 +17,8 @@ export async function financeSchema(){
  if(schema)return schema;
  schema=(async()=>{
   const sql=getSql();
-  const existing=await sql`SELECT to_regclass('public.finance_schema_v5') version5,to_regclass('public.finance_schema_v4') version4,to_regclass('public.finance_schema_v3') marker,to_regclass('public.invoices') invoice_table`;
-  if(existing[0]?.version5){await ensureClientContactsSchema();return;}
+  const existing=await sql`SELECT to_regclass('public.finance_schema_v6') version6,to_regclass('public.finance_schema_v5') version5,to_regclass('public.finance_schema_v4') version4,to_regclass('public.finance_schema_v3') marker,to_regclass('public.invoices') invoice_table`;
+  if(existing[0]?.version6){await ensureClientContactsSchema();return;}
   if(!existing[0]?.marker){
   if(!existing[0]?.invoice_table)await ensureSchema();
   await sql.transaction([
@@ -46,18 +46,44 @@ export async function financeSchema(){
     sql`CREATE TABLE IF NOT EXISTS finance_month_end_reminders(period TEXT PRIMARY KEY,attempted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),sent_at TIMESTAMPTZ,provider_id TEXT,error TEXT)`,
     sql`CREATE TABLE IF NOT EXISTS finance_schema_v4(id INTEGER PRIMARY KEY)`
   ]);
-  await sql.transaction([
+  if(!existing[0]?.version5)await sql.transaction([
     sql`SELECT pg_advisory_xact_lock(52708185)`,
     sql`CREATE TABLE IF NOT EXISTS finance_invoice_revisions(id BIGSERIAL PRIMARY KEY,invoice_id BIGINT NOT NULL REFERENCES invoices(id),previous_snapshot JSONB NOT NULL,revised_snapshot JSONB NOT NULL,reason TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
     sql`CREATE INDEX IF NOT EXISTS finance_invoice_revisions_invoice_idx ON finance_invoice_revisions(invoice_id,id)`,
     sql`CREATE TABLE IF NOT EXISTS finance_schema_v5(id INTEGER PRIMARY KEY)`
+  ]);
+  await sql.transaction([
+    sql`SELECT pg_advisory_xact_lock(52708186)`,
+    sql`ALTER TABLE finance_employees ADD COLUMN IF NOT EXISTS bond_monthly NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(bond_monthly>=0), ADD COLUMN IF NOT EXISTS bond_from TEXT, ADD COLUMN IF NOT EXISTS bond_until TEXT, ADD COLUMN IF NOT EXISTS change_reason TEXT NOT NULL DEFAULT ''`,
+    sql`ALTER TABLE finance_payroll ADD COLUMN IF NOT EXISTS commission NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(commission>=0), ADD COLUMN IF NOT EXISTS bond_deduction NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK(bond_deduction>=0), ADD COLUMN IF NOT EXISTS employee_name_snapshot TEXT, ADD COLUMN IF NOT EXISTS designation_snapshot TEXT`,
+    sql`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='finance_payroll_net_nonnegative' AND conrelid='finance_payroll'::regclass) THEN ALTER TABLE finance_payroll ADD CONSTRAINT finance_payroll_net_nonnegative CHECK(basic+bonus+commission>=deduction+bond_deduction); END IF; END $$`,
+    sql`CREATE TABLE IF NOT EXISTS finance_employee_history(id BIGSERIAL PRIMARY KEY,employee_id BIGINT NOT NULL REFERENCES finance_employees(id),payroll_id BIGINT,period TEXT,event TEXT NOT NULL,before_snapshot JSONB,after_snapshot JSONB,reason TEXT NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
+    sql`CREATE INDEX IF NOT EXISTS finance_employee_history_employee_idx ON finance_employee_history(employee_id,id DESC)`,
+    sql`CREATE OR REPLACE FUNCTION finance_record_employee_history() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+      IF OLD.salary IS DISTINCT FROM NEW.salary OR OLD.bond_monthly IS DISTINCT FROM NEW.bond_monthly OR OLD.bond_from IS DISTINCT FROM NEW.bond_from OR OLD.bond_until IS DISTINCT FROM NEW.bond_until THEN
+       INSERT INTO finance_employee_history(employee_id,period,event,before_snapshot,after_snapshot,reason) VALUES(NEW.id,to_char(NOW() AT TIME ZONE 'Asia/Karachi','YYYY-MM'),CASE WHEN OLD.salary IS DISTINCT FROM NEW.salary THEN 'Salary change' ELSE 'Bond settings' END,jsonb_build_object('salary',OLD.salary,'bond_monthly',OLD.bond_monthly,'bond_from',OLD.bond_from,'bond_until',OLD.bond_until),jsonb_build_object('salary',NEW.salary,'bond_monthly',NEW.bond_monthly,'bond_from',NEW.bond_from,'bond_until',NEW.bond_until),NEW.change_reason);
+      END IF; RETURN NEW; END $$`,
+    sql`DROP TRIGGER IF EXISTS finance_employee_history_trigger ON finance_employees`,
+    sql`CREATE TRIGGER finance_employee_history_trigger AFTER UPDATE ON finance_employees FOR EACH ROW EXECUTE FUNCTION finance_record_employee_history()`,
+    sql`CREATE OR REPLACE FUNCTION finance_record_payroll_history() RETURNS trigger LANGUAGE plpgsql AS $$ DECLARE before_row JSONB; after_row JSONB; event_name TEXT; employee BIGINT; payroll BIGINT; salary_period TEXT; why TEXT; BEGIN
+      IF TG_OP='INSERT' THEN after_row=to_jsonb(NEW); event_name='Salary draft prepared'; employee=NEW.employee_id; payroll=NEW.id; salary_period=NEW.period; why=COALESCE(NEW.note,'');
+      ELSIF TG_OP='DELETE' THEN before_row=to_jsonb(OLD); event_name='Salary draft removed'; employee=OLD.employee_id; payroll=OLD.id; salary_period=OLD.period; why=COALESCE(OLD.note,'');
+      ELSE
+       IF ROW(OLD.basic,OLD.bonus,OLD.deduction,OLD.commission,OLD.bond_deduction,OLD.status,OLD.paid_on,OLD.note) IS NOT DISTINCT FROM ROW(NEW.basic,NEW.bonus,NEW.deduction,NEW.commission,NEW.bond_deduction,NEW.status,NEW.paid_on,NEW.note) THEN RETURN NEW; END IF;
+       before_row=to_jsonb(OLD); after_row=to_jsonb(NEW); event_name=CASE WHEN OLD.status IS DISTINCT FROM NEW.status THEN 'Salary paid' ELSE 'Salary adjustment' END; employee=NEW.employee_id; payroll=NEW.id; salary_period=NEW.period; why=COALESCE(NEW.note,'');
+      END IF;
+      INSERT INTO finance_employee_history(employee_id,payroll_id,period,event,before_snapshot,after_snapshot,reason) VALUES(employee,payroll,salary_period,event_name,before_row,after_row,why);
+      IF TG_OP='DELETE' THEN RETURN OLD; END IF; RETURN NEW; END $$`,
+    sql`DROP TRIGGER IF EXISTS finance_payroll_history_trigger ON finance_payroll`,
+    sql`CREATE TRIGGER finance_payroll_history_trigger AFTER INSERT OR UPDATE OR DELETE ON finance_payroll FOR EACH ROW EXECUTE FUNCTION finance_record_payroll_history()`,
+    sql`CREATE TABLE IF NOT EXISTS finance_schema_v6(id INTEGER PRIMARY KEY)`
   ]);
   await ensureClientContactsSchema();
  })().catch(e=>{schema=null;throw e});return schema;
 }
 export async function generatePayroll(period:string){
  await financeSchema();month(period);
- return getSql()`INSERT INTO finance_payroll(employee_id,period,basic) SELECT id,${period},salary FROM finance_employees WHERE active=true AND (joined IS NULL OR to_char(joined,'YYYY-MM')<=${period}) ON CONFLICT(employee_id,period) DO NOTHING RETURNING id`;
+ return getSql()`INSERT INTO finance_payroll(employee_id,period,basic,bond_deduction) SELECT id,${period},salary,CASE WHEN bond_from IS NOT NULL AND bond_from<=${period} AND (bond_until IS NULL OR bond_until>=${period}) THEN LEAST(bond_monthly,salary) ELSE 0 END FROM finance_employees WHERE active=true AND (joined IS NULL OR to_char(joined,'YYYY-MM')<=${period}) ON CONFLICT(employee_id,period) DO NOTHING RETURNING id`;
 }
 export function recurringCalculation(r:{line_items:any;tax_rate:any;discount:any;delivery:any},period:string){
   const [y,m]=month(period).split("-").map(Number);
