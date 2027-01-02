@@ -86,6 +86,9 @@ type Invoice = {
   paid_amount?: number | string;
   billing_period?: string;
   has_original_pdf?: boolean;
+  can_edit?: boolean;
+  edit_version?: string;
+  revision_count?: number;
   review_note?: string;
   email_status?: string;
   notes: string;
@@ -238,9 +241,9 @@ export default function InvoiceApp() {
     setDialog("invoice");
   };
   const editDraft=(inv:Invoice)=>{
-    if(inv.status!=="Draft"||emailSent(inv)||Number(inv.paid_amount||0)>0){setNotice("Only unpaid, unsent drafts can be edited. For issued invoices, prepare a corrected replacement and retain the original record.");return;}
+    if(!inv.can_edit){setNotice("Only unissued, unpaid drafts or opening invoices can be edited. For issued invoices, prepare a corrected replacement.");return;}
     const current=data?.clients.find(c=>String(c.id)===String(inv.client_id));
-    if(!current||current.archived_at){setNotice("Restore the billing client before editing this draft.");return;}
+    if(!current||current.archived_at){setNotice("Restore the billing client before editing this invoice.");return;}
     setEditingInvoice(inv);
     setDraft({client:current,issue_date:String(inv.issue_date).slice(0,10),due_date:inv.due_date?String(inv.due_date).slice(0,10):"",
       line_items:inv.line_items.map(x=>({description:x.description,quantity:Number(x.quantity),rate:Number(x.rate),card_tax_rate:Number(x.card_tax_rate||0),billing:x.billing||undefined})),
@@ -287,7 +290,7 @@ export default function InvoiceApp() {
     setDraft(d);
     setDialog("invoice");
   };
-  const approve = async () => {
+  const approve = async (confirmUnissued=false) => {
     if (result.error) return setNotice(result.error);
     if (!draft.client) return setNotice("Please select a client.");
     setBusy(true);setApprovalError("");
@@ -295,7 +298,7 @@ export default function InvoiceApp() {
       const r = await fetch(editingInvoice?"/api/invoices/"+editingInvoice.id:"/api/invoices", {
         method: editingInvoice?"PATCH":"POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(editingInvoice?{...draft,edit_draft:true}:draft),
+        body: JSON.stringify(editingInvoice?{...draft,edit_draft:editingInvoice.status==="Draft",edit_opening:editingInvoice.status==="Imported",expected_edit_version:editingInvoice.edit_version,confirm_unissued:confirmUnissued}:draft),
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error);
@@ -829,7 +832,7 @@ function InvoiceTable({
       {invoices.length ? (
         invoices.map((inv) => (
           <div className={"tr " + (actions ? "with-actions" : "")} key={inv.id}>
-            <b>{inv.invoice_number}{isOpeningInvoice(inv)&&<small className="opening-invoice">Opening</small>}</b>
+            <b>{inv.invoice_number}{isOpeningInvoice(inv)&&<small className="opening-invoice">Opening</small>}{Number(inv.revision_count||0)>0&&<small>Revised · {inv.revision_count}</small>}</b>
             <span>
               {inv.client_snapshot.company_name}
               <small>{inv.line_items[0]?.description}</small>{inv.line_items[0]?.billing&&<small>{billingLabel(inv.line_items[0].billing)}</small>}
@@ -842,7 +845,7 @@ function InvoiceTable({
                 {["Imported","Sent","Overdue","Partially Paid"].includes(inv.status)&&Number(inv.total)>Number(inv.paid_amount||0)&&<><button className="action-payment" title="Record the full remaining amount" onClick={()=>actions.recordPayment(inv,"full")}><CircleCheck/><span>Mark received</span></button><button className="action-partial" title="Record a partial payment" onClick={()=>actions.recordPayment(inv,"partial")}><ArrowDownLeft/><span>Partial payment</span></button></>}
                 {Number(inv.paid_amount||0)>0&&<button className="action-main" title="View actual recorded payments" onClick={()=>actions.recordPayment(inv,"history")}><Clock/><span>History</span></button>}
                 {inv.status==="Review"&&<button className="action-review" onClick={()=>actions.review(inv)}><AlertCircle/><span>Check invoice</span></button>}
-                {inv.status==="Draft"&&!emailSent(inv)&&Number(inv.paid_amount||0)===0&&<button className="action-main" onClick={()=>actions.editDraft(inv)}><FileText size={16}/><span>Edit draft</span></button>}
+                {inv.can_edit&&<button className="action-main" title="Edit invoice details and billing dates" onClick={()=>actions.editDraft(inv)}><FileText size={16}/><span>Edit invoice</span></button>}
                 {inv.status==="Draft"&&<button className="action-payment" title="Mark as sent only after issuing" onClick={()=>{if(confirm("Mark this invoice as issued? No email will be sent."))actions.status(inv,"Sent");}}><CircleCheck/><span>Mark issued</span></button>}
                 <button className="action-main" title="Download invoice PDF" onClick={()=>actions.pdf(inv)}><Download/><span>PDF</span></button>
                 {!(["Review","Cancelled"].includes(inv.status))&&<button className="action-email" title="Preview and send invoice email" onClick={()=>actions.email(inv)}><Mail/><span>Email</span></button>}
@@ -1019,9 +1022,9 @@ function InvoiceEditor({
         <button className="close" onClick={close}>
           <X />
         </button>
-        <label>{editingInvoice?"EDIT DRAFT":"CREATE INVOICE"}</label>
+        <label>{editingInvoice?"EDIT INVOICE":"CREATE INVOICE"}</label>
         <h2>{editingInvoice?"Edit "+editingInvoice.invoice_number:"Build an invoice draft"}</h2>
-        <p>{editingInvoice?"This draft keeps its existing invoice number.":"Complete the details, then review the mandatory preview."}</p>
+        <p>{editingInvoice?"The invoice number stays the same.": "Complete the details, then review the mandatory preview."}</p>{editingInvoice?.status==="Imported"&&<div className="fin-notice">Opening invoice · Original amount: <strong>{money(editingInvoice.total)}</strong>. The original PDF and previous details remain archived. Edit only if the invoice has not been issued or shared.</div>}
         {!editingInvoice&&!!nextNumber&&<div className="fin-notice">Next expected number: <strong>Catcore invoice {nextNumber}</strong> · assigned on approval.</div>}
         <div className="form-grid">
           <label>
@@ -1051,6 +1054,7 @@ function InvoiceEditor({
             <input
               type="date"
               value={draft.issue_date}
+              disabled={editingInvoice?.status==="Imported"}
               onChange={(e) => set("issue_date", e.target.value)}
             />
           </label>
@@ -1069,7 +1073,7 @@ function InvoiceEditor({
               disabled={!!editingInvoice}
               onChange={(e) => set("status", e.target.value)}
             >
-              <option>Draft</option>
+              <option value="Draft">{editingInvoice?.status==="Imported"?"Payment not recorded":"Draft"}</option>
               {!editingInvoice&&<option>Sent</option>}
             </select>
           </label>
@@ -1233,6 +1237,8 @@ function InvoiceEditor({
   );
 }
 function Preview({ draft, calc, back, approve, busy, approvalError, editingInvoice, nextNumber }: any) {
+  const [openingConfirmed,setOpeningConfirmed]=useState(false);
+  const opening=editingInvoice?.status==="Imported";
   const [url, setUrl] = useState(""),
     [error, setError] = useState(""),
     [banks, setBanks] = useState<any[]>([]);
@@ -1304,13 +1310,14 @@ function Preview({ draft, calc, back, approve, busy, approvalError, editingInvoi
             <OnlineInvoice invoice={invoice} banks={banks} preview />
           </>
         )}
+        {opening&&<div className="fin-notice"><p>Previous total: <strong>{money(editingInvoice.total)}</strong> · Corrected total: <strong>{money(calc.total)}</strong></p><label className="mail-check"><input type="checkbox" checked={openingConfirmed} onChange={e=>setOpeningConfirmed(e.target.checked)}/><span>I confirm this invoice has not been issued or shared with the client. Keep the number and original archive. If already issued, create a corrected replacement instead.</span></label></div>}
         {approvalError ? <p role="alert" className="fin-error">{approvalError}</p>:null}
         <footer>
           <button onClick={back}>Continue editing</button>
           <button
             className="primary"
-            disabled={busy || !url || !!error}
-            onClick={approve}
+            disabled={busy || !url || !!error || (opening&&!openingConfirmed)}
+            onClick={()=>approve(openingConfirmed)}
           >
             <CircleCheck />
             {busy ? "Saving..." : editingInvoice?"Approve & save changes":"Approve & generate"}

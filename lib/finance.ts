@@ -16,8 +16,8 @@ export async function financeSchema(){
  if(schema)return schema;
  schema=(async()=>{
   const sql=getSql();
-  const existing=await sql`SELECT to_regclass('public.finance_schema_v4') version4,to_regclass('public.finance_schema_v3') marker,to_regclass('public.invoices') invoice_table`;
-  if(existing[0]?.version4){await ensureClientContactsSchema();return;}
+  const existing=await sql`SELECT to_regclass('public.finance_schema_v5') version5,to_regclass('public.finance_schema_v4') version4,to_regclass('public.finance_schema_v3') marker,to_regclass('public.invoices') invoice_table`;
+  if(existing[0]?.version5){await ensureClientContactsSchema();return;}
   if(!existing[0]?.marker){
   if(!existing[0]?.invoice_table)await ensureSchema();
   await sql.transaction([
@@ -39,11 +39,17 @@ export async function financeSchema(){
   sql`ALTER TABLE finance_commissions ADD COLUMN IF NOT EXISTS repeat_on_recurring BOOLEAN NOT NULL DEFAULT FALSE`,
   sql`CREATE TABLE IF NOT EXISTS finance_commission_payments(id BIGSERIAL PRIMARY KEY,commission_id BIGINT NOT NULL REFERENCES finance_commissions(id),amount NUMERIC(14,2) NOT NULL CHECK(amount>0),paid_on DATE NOT NULL,reference TEXT DEFAULT '')`,
   sql`CREATE TABLE IF NOT EXISTS finance_schema_v3(id INTEGER PRIMARY KEY)`]);}
-  await sql.transaction([
+  if(!existing[0]?.version4)await sql.transaction([
     sql`ALTER TABLE finance_receipts ADD COLUMN IF NOT EXISTS request_key TEXT`,
     sql`CREATE UNIQUE INDEX IF NOT EXISTS finance_receipts_request_key ON finance_receipts(request_key) WHERE request_key IS NOT NULL`,
     sql`CREATE TABLE IF NOT EXISTS finance_month_end_reminders(period TEXT PRIMARY KEY,attempted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),sent_at TIMESTAMPTZ,provider_id TEXT,error TEXT)`,
     sql`CREATE TABLE IF NOT EXISTS finance_schema_v4(id INTEGER PRIMARY KEY)`
+  ]);
+  await sql.transaction([
+    sql`SELECT pg_advisory_xact_lock(52708185)`,
+    sql`CREATE TABLE IF NOT EXISTS finance_invoice_revisions(id BIGSERIAL PRIMARY KEY,invoice_id BIGINT NOT NULL REFERENCES invoices(id),previous_snapshot JSONB NOT NULL,revised_snapshot JSONB NOT NULL,reason TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
+    sql`CREATE INDEX IF NOT EXISTS finance_invoice_revisions_invoice_idx ON finance_invoice_revisions(invoice_id,id)`,
+    sql`CREATE TABLE IF NOT EXISTS finance_schema_v5(id INTEGER PRIMARY KEY)`
   ]);
   await ensureClientContactsSchema();
  })().catch(e=>{schema=null;throw e});return schema;

@@ -10,7 +10,15 @@ export async function GET(request: Request){
   const [clients,services,invoices,metrics,series]=await Promise.all([
    sql`SELECT * FROM clients ORDER BY company_name`,
    sql`SELECT * FROM services ORDER BY name`,
-   sql`SELECT i.*,EXISTS(SELECT 1 FROM finance_original_pdfs p WHERE p.invoice_id=i.id) has_original_pdf FROM invoices i ORDER BY i.issue_date DESC,i.id DESC LIMIT 1000`,
+   sql`SELECT i.*,i.updated_at::text edit_version,EXISTS(SELECT 1 FROM finance_original_pdfs p WHERE p.invoice_id=i.id) has_original_pdf,
+   (SELECT COUNT(*)::int FROM finance_invoice_revisions v WHERE v.invoice_id=i.id) revision_count,
+   (i.paid_amount=0 AND COALESCE(i.email_status,'')='' AND
+      ((i.status='Draft' AND i.source_key IS NULL AND NOT EXISTS(SELECT 1 FROM finance_original_pdfs p WHERE p.invoice_id=i.id)) OR
+       (i.status='Imported' AND i.source_key IS NOT NULL AND i.issue_date=DATE '2026-12-31')) AND
+      NOT EXISTS(SELECT 1 FROM finance_receipts r WHERE r.invoice_id=i.id) AND
+      NOT EXISTS(SELECT 1 FROM finance_commissions fc WHERE fc.invoice_id=i.id AND fc.paid>0) AND
+      EXISTS(SELECT 1 FROM clients c WHERE c.id=i.client_id AND c.archived_at IS NULL)) can_edit
+   FROM invoices i ORDER BY i.issue_date DESC,i.id DESC LIMIT 1000`,
    sql`SELECT
    COALESCE(SUM(total) FILTER(WHERE to_char(issue_date,'YYYY-MM')=${period} AND status NOT IN ('Draft','Cancelled','Review')),0) month_revenue,
    COALESCE(SUM(total-paid_amount) FILTER(WHERE issue_date>=DATE '2026-12-31' AND status IN ('Sent','Overdue','Partially Paid','Imported')),0) outstanding,
